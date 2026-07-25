@@ -1,0 +1,39 @@
+# Dependencies and package-manager files
+node_modules/
+.pnp.*
+
+# Build output, coverage, and caches
+dist/
+build/
+coverage/
+.nyc_output/
+.cache/
+.artifacts/
+*.tsbuildinfo
+
+# Local configuration and secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Local services and Docker volumes
+.data/
+data/
+postgres-data/
+redis-data/
+clickhouse-data/
+
+# Logs and runtime state
+logs/
+*.log
+*.pid
+*.seed
+
+# Editor and operating-system files
+.DS_Store
+.idea/
+.vscode/
+!.vscode/extensions.json
+!.vscode/settings.json
