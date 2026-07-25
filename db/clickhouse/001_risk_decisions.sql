@@ -1,4 +1,5 @@
 CREATE TABLE IF NOT EXISTS risk_decisions (
+  decisionId UUID,
   occurredAt DateTime64(3),
   tenantId String,
   eventType LowCardinality(String),
@@ -10,7 +11,9 @@ CREATE TABLE IF NOT EXISTS risk_decisions (
   riskScore UInt8,
   reasons Array(String),
   ruleVersion String,
-  evaluationMs Float64
+  evaluationMs Float64,
+  degraded Bool,
+  dependencyFailures Array(String)
 )
 ENGINE = MergeTree
 ORDER BY (tenantId, occurredAt, requestId)

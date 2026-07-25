@@ -1,7 +1,15 @@
 import { createHmac } from 'node:crypto';
 import Fastify from 'fastify';
-import { createRiskEngine, riskEventSchema, type FeatureStore } from '@risk-gateway/core';
+import {
+  createDegradedDecision,
+  createRiskEngine,
+  riskEventSchema,
+  type FeatureStore,
+  type RiskDecision,
+} from '@risk-gateway/core';
 import type { PostgresConfigStore } from '@risk-gateway/config';
+import { RedisFeatureStoreError } from '@risk-gateway/redis';
+import { createMetrics } from './metrics.js';
 
 export interface AnalyticsWriter {
   write(
@@ -13,12 +21,18 @@ export interface ServerDependencies {
   configStore: Pick<PostgresConfigStore, 'authenticate' | 'activeConfig'>;
   featureStore: FeatureStore;
   analytics?: AnalyticsWriter;
+  failurePolicy?: 'fail_open' | 'fail_closed';
 }
 
 export function buildServer(dependencies: ServerDependencies) {
   const app = Fastify({ logger: true });
+  const metrics = createMetrics();
   app.get('/health', async () => ({ status: 'ok' }));
   app.get('/ready', async () => ({ status: 'ready' }));
+  app.get('/metrics', async (_request, reply) => {
+    reply.header('content-type', metrics.registry.contentType);
+    return metrics.registry.metrics();
+  });
   app.post('/v1/risk/evaluate', async (request, reply) => {
     const apiKey = request.headers['x-api-key'];
     if (typeof apiKey !== 'string') return reply.code(401).send({ error: 'missing_api_key' });
@@ -36,7 +50,18 @@ export function buildServer(dependencies: ServerDependencies) {
       rules: config.rules,
       ruleVersion: config.ruleVersion,
     });
-    const decision = await engine.evaluate(parsed.data);
+    let decision: RiskDecision;
+    try {
+      decision = await engine.evaluate(parsed.data);
+    } catch (error) {
+      if (!(error instanceof RedisFeatureStoreError)) throw error;
+      decision = createDegradedDecision(
+        dependencies.failurePolicy ?? 'fail_open',
+        'redis',
+        config.ruleVersion,
+      );
+    }
+    metrics.record(decision);
     if (dependencies.analytics)
       void dependencies.analytics
         .write(parsed.data, decision)
