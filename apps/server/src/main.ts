@@ -69,7 +69,8 @@ const runDeliveryWorker = async () => {
     deliveryRunning = false;
   }
 };
-setInterval(() => void runDeliveryWorker(), 1_000).unref();
+const deliveryTimer = setInterval(() => void runDeliveryWorker(), 1_000);
+deliveryTimer.unref();
 void runDeliveryWorker();
 let analyticsRunning = false;
 const runAnalyticsWorker = async () => {
@@ -85,6 +86,28 @@ const runAnalyticsWorker = async () => {
     analyticsRunning = false;
   }
 };
-setInterval(() => void runAnalyticsWorker(), 1_000).unref();
+const analyticsTimer = setInterval(() => void runAnalyticsWorker(), 1_000);
+analyticsTimer.unref();
 void runAnalyticsWorker();
 await app.listen({ port: Number(process.env.SERVER_PORT ?? 3000), host: '0.0.0.0' });
+
+let shuttingDown = false;
+const shutdown = async (signal: string) => {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  app.log.info({ signal }, 'server_shutdown_started');
+  clearInterval(deliveryTimer);
+  clearInterval(analyticsTimer);
+  try {
+    await app.close();
+    await redis.quit();
+    await pool.end();
+    app.log.info({ signal }, 'server_shutdown_completed');
+    process.exitCode = 0;
+  } catch (error) {
+    app.log.error({ error, signal }, 'server_shutdown_failed');
+    process.exitCode = 1;
+  }
+};
+process.once('SIGTERM', () => void shutdown('SIGTERM'));
+process.once('SIGINT', () => void shutdown('SIGINT'));
