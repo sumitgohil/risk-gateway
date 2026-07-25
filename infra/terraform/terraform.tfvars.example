@@ -1,0 +1,2 @@
+image_uri = "123456789012.dkr.ecr.us-east-1.amazonaws.com/risk-gateway:0.4.0"
+clickhouse_url = "https://clickhouse.example.com"
