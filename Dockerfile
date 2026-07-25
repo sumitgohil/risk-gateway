@@ -14,4 +14,5 @@ ENV NODE_ENV=production
 COPY --from=build /app/node_modules ./node_modules
 COPY --from=build /app/packages ./packages
 COPY --from=build /app/apps/server ./apps/server
+COPY db ./db
 CMD ["node", "apps/server/dist/main.js"]
