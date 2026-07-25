@@ -4,9 +4,9 @@ export const webhookRetryDelaysMs = [60_000, 300_000, 1_800_000, 7_200_000, 43_2
 
 export interface WebhookDelivery {
   id: string;
+  endpointId: string;
   eventId: string;
   url: string;
-  secret: string;
   eventType: string;
   payload: unknown;
   attempts: number;
@@ -35,7 +35,10 @@ interface SqlClient {
 
 /** PostgreSQL queue using SKIP LOCKED, safe for multiple server processes. */
 export class PostgresWebhookDeliveryStore implements WebhookDeliveryStore {
-  constructor(private readonly db: SqlClient) {}
+  constructor(
+    private readonly db: SqlClient,
+    private readonly signingSecret = 'development-webhook-signing-secret',
+  ) {}
   async enqueue(
     tenantId: string,
     eventType: string,
@@ -51,14 +54,14 @@ export class PostgresWebhookDeliveryStore implements WebhookDeliveryStore {
     );
   }
   async claimDue(): Promise<WebhookDelivery | undefined> {
-    const { rows } = await this.db.query<WebhookDelivery & { secret: string }>(
+    const { rows } = await this.db.query<WebhookDelivery>(
       `WITH claimed AS (
         SELECT id FROM webhook_deliveries WHERE status = 'pending' AND next_attempt_at <= NOW()
         ORDER BY next_attempt_at FOR UPDATE SKIP LOCKED LIMIT 1
        ) UPDATE webhook_deliveries d SET status = 'processing'
        FROM claimed, webhook_endpoints e
        WHERE d.id = claimed.id AND e.id = d.endpoint_id
-       RETURNING id, event_id AS "eventId", e.url, e.secret, event_type AS "eventType", payload, attempts`,
+       RETURNING d.id, d.endpoint_id AS "endpointId", d.event_id AS "eventId", e.url, event_type AS "eventType", payload, attempts`,
     );
     return rows[0];
   }
@@ -96,25 +99,40 @@ export class PostgresWebhookDeliveryStore implements WebhookDeliveryStore {
   }
 }
 
-export function signWebhookPayload(payload: unknown, secret: string): string {
-  return createHmac('sha256', secret).update(JSON.stringify(payload)).digest('hex');
+export function deriveWebhookSecret(endpointId: string, signingSecret: string): string {
+  return createHmac('sha256', signingSecret).update(`webhook:${endpointId}`).digest('hex');
+}
+
+export function signWebhookPayload(
+  rawBody: string,
+  eventId: string,
+  timestamp: string,
+  secret: string,
+): string {
+  return createHmac('sha256', secret).update(`${timestamp}.${eventId}.${rawBody}`).digest('hex');
 }
 
 export async function processWebhookDelivery(
   store: WebhookDeliveryStore,
   fetcher = globalThis.fetch,
+  signingSecret = 'development-webhook-signing-secret',
 ): Promise<boolean> {
   const job = await store.claimDue();
   if (!job) return false;
   try {
+    const rawBody = JSON.stringify(job.payload);
+    const timestamp = new Date().toISOString();
+    const secret = deriveWebhookSecret(job.endpointId, signingSecret);
     const response = await fetcher(job.url, {
       method: 'POST',
       headers: {
         'content-type': 'application/json',
         'x-risk-gateway-event-id': job.eventId || randomUUID(),
-        'x-risk-gateway-signature': signWebhookPayload(job.payload, job.secret),
+        'x-risk-gateway-delivery-id': job.id,
+        'x-risk-gateway-timestamp': timestamp,
+        'x-risk-gateway-signature': signWebhookPayload(rawBody, job.eventId, timestamp, secret),
       },
-      body: JSON.stringify(job.payload),
+      body: rawBody,
       signal: AbortSignal.timeout(10_000),
     });
     if (!response.ok) throw new Error(`Webhook returned ${response.status}`);

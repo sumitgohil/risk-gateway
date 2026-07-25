@@ -56,7 +56,6 @@ export const rolloutBodySchema = z
 export const webhookBodySchema = z
   .object({
     url: z.string().url().max(2048),
-    secret: z.string().min(16).max(512),
     events: z.array(webhookEvent).min(1).max(3),
   })
   .strict();

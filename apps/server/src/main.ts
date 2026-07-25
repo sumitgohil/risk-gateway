@@ -21,6 +21,8 @@ const secret = process.env.IP_HASH_SECRET;
 if (!secret) throw new Error('IP_HASH_SECRET must be set');
 const rolloutHashSecret = process.env.ROLLOUT_HASH_SECRET;
 if (!rolloutHashSecret) throw new Error('ROLLOUT_HASH_SECRET must be set');
+const webhookSigningSecret = process.env.WEBHOOK_SIGNING_SECRET;
+if (!webhookSigningSecret) throw new Error('WEBHOOK_SIGNING_SECRET must be set');
 const analyticsWriter = createClickHouseWriter({
   url: process.env.CLICKHOUSE_URL ?? 'http://localhost:8123',
   ipHashSecret: secret,
@@ -46,6 +48,7 @@ const app = buildServer({
   }),
   identifierHash: hmacIdentifier(secret),
   rolloutHashSecret,
+  webhookSigningSecret,
   rateLimiter: createApiKeyRateLimiter(redis),
   deliveries: new PostgresWebhookDeliveryStore(pool),
 });
@@ -57,7 +60,8 @@ const runDeliveryWorker = async () => {
   try {
     // Drain a bounded batch so an outage never starves the HTTP event loop.
     for (let i = 0; i < 25; i += 1) {
-      if (!(await processWebhookDelivery(deliveryStore))) break;
+      if (!(await processWebhookDelivery(deliveryStore, globalThis.fetch, webhookSigningSecret)))
+        break;
     }
   } catch (error) {
     app.log.warn({ error }, 'webhook_delivery_worker_failed');
