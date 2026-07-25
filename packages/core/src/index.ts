@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 
 export const riskEventSchema = z.object({
@@ -36,6 +37,7 @@ export interface RuleMatch {
 }
 
 export interface RiskDecision {
+  decisionId: string;
   decision: RiskAction;
   riskScore: number;
   reasons: string[];
@@ -43,6 +45,8 @@ export interface RiskDecision {
   features: RiskFeatures;
   evaluationMs: number;
   ruleVersion: string;
+  degraded: boolean;
+  dependencyFailures: string[];
   shadow?: Omit<RiskDecision, 'shadow'>;
 }
 
@@ -109,6 +113,7 @@ function evaluateRules(
         : 'allow');
 
   return {
+    decisionId: randomUUID(),
     decision,
     riskScore,
     reasons: matchedRules.map((match) => match.reason),
@@ -116,6 +121,27 @@ function evaluateRules(
     features,
     evaluationMs,
     ruleVersion,
+    degraded: false,
+    dependencyFailures: [],
+  };
+}
+
+export function createDegradedDecision(
+  policy: 'fail_open' | 'fail_closed',
+  dependency: string,
+  ruleVersion = 'unavailable',
+): Omit<RiskDecision, 'shadow'> {
+  return {
+    decisionId: randomUUID(),
+    decision: policy === 'fail_closed' ? 'block' : 'monitor',
+    riskScore: policy === 'fail_closed' ? 100 : 0,
+    reasons: ['dependency_unavailable'],
+    matchedRules: [],
+    features: {},
+    evaluationMs: 0,
+    ruleVersion,
+    degraded: true,
+    dependencyFailures: [dependency],
   };
 }
 

@@ -16,6 +16,7 @@
     "@risk-gateway/redis": "workspace:*",
     "fastify": "^5.2.1",
     "pg": "^8.13.1",
-    "redis": "^4.7.0"
+    "redis": "^4.7.0",
+    "prom-client": "^15.1.3"
   }
 }

@@ -2,6 +2,7 @@ import { createHmac } from 'node:crypto';
 import type { RiskDecision, RiskEvent } from '@risk-gateway/core';
 
 export interface DecisionEvent {
+  decisionId: string;
   occurredAt: string;
   tenantId: string;
   eventType: string;
@@ -14,6 +15,8 @@ export interface DecisionEvent {
   reasons: string[];
   ruleVersion: string;
   evaluationMs: number;
+  degraded: boolean;
+  dependencyFailures: string[];
 }
 
 export interface ClickHouseWriterOptions {
@@ -34,6 +37,7 @@ export function createDecisionEvent(
   secret: string,
 ): DecisionEvent {
   return {
+    decisionId: decision.decisionId,
     occurredAt: new Date().toISOString(),
     tenantId: event.tenantId,
     eventType: event.eventType,
@@ -46,6 +50,8 @@ export function createDecisionEvent(
     reasons: decision.reasons,
     ruleVersion: decision.ruleVersion,
     evaluationMs: decision.evaluationMs,
+    degraded: decision.degraded,
+    dependencyFailures: decision.dependencyFailures,
   };
 }
 

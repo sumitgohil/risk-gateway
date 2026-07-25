@@ -3,6 +3,7 @@ import { createClickHouseWriter, createDecisionEvent, hashIp } from '../src/inde
 
 const event = { tenantId: 'acme', eventType: 'login_attempt', requestId: 'r1', ip: '203.0.113.1' };
 const decision = {
+  decisionId: 'a43e6215-b83f-4d5c-93e8-c33afecdb123',
   decision: 'block' as const,
   riskScore: 90,
   reasons: ['replay'],
@@ -10,6 +11,8 @@ const decision = {
   features: {},
   evaluationMs: 2,
   ruleVersion: 'v1',
+  degraded: false,
+  dependencyFailures: [],
 };
 
 describe('ClickHouse writer', () => {

@@ -22,6 +22,8 @@ describe('self-hosted API', () => {
     });
     expect(response.statusCode).toBe(200);
     expect(response.json()).toMatchObject({ decision: 'block', ruleVersion: 'v1' });
+    const metrics = await app.inject('/metrics');
+    expect(metrics.body).toContain('risk_gateway_decisions_total');
     await app.close();
   });
 
