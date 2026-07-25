@@ -2,12 +2,17 @@ import { describe, expect, it, vi } from 'vitest';
 import { buildServer } from '../src/server.js';
 
 const configStore = {
-  authenticate: async (key: string) => (key === 'demo-api-key' ? 'acme' : undefined),
+  authenticate: async (key: string) =>
+    key === 'demo-api-key' ? { tenantId: 'acme', role: 'admin' as const } : undefined,
   activeConfig: async () => ({
     tenantId: 'acme',
     ruleVersion: 'v1',
     rules: [{ id: 'velocity', when: 'ip.login_attempt.1m > 2', score: 80 }],
   }),
+  listRuleVersions: async () => [],
+  createRuleVersion: async () => undefined,
+  setShadowVersion: async () => undefined,
+  activateRuleVersion: async () => undefined,
 };
 const featureStore = { collect: async () => ({ 'ip.login_attempt.1m': 3 }) };
 
@@ -36,6 +41,18 @@ describe('self-hosted API', () => {
     await expect(app.inject({ method: 'GET', url: '/health' })).resolves.toMatchObject({
       statusCode: 200,
     });
+    await app.close();
+  });
+
+  it('allows an admin to activate a version', async () => {
+    const app = buildServer({ configStore, featureStore });
+    await expect(
+      app.inject({
+        method: 'POST',
+        url: '/v1/tenants/acme/rule-versions/v2/activate',
+        headers: { 'x-api-key': 'demo-api-key' },
+      }),
+    ).resolves.toMatchObject({ statusCode: 200 });
     await app.close();
   });
 });

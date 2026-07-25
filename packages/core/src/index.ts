@@ -86,6 +86,17 @@ function matchesRule(rule: RiskRule, features: RiskFeatures): RuleMatch | undefi
     : undefined;
 }
 
+export function validateRiskRules(rules: RiskRule[]): void {
+  const ids = new Set<string>();
+  for (const rule of rules) {
+    if (ids.has(rule.id)) throw new Error(`Duplicate rule id: ${rule.id}`);
+    ids.add(rule.id);
+    if (!Number.isFinite(rule.score) || rule.score < 0)
+      throw new Error(`Invalid rule score for ${rule.id}`);
+    matchesRule(rule, {});
+  }
+}
+
 function evaluateRules(
   rules: RiskRule[],
   features: RiskFeatures,
@@ -149,7 +160,7 @@ export function createRiskEngine(options: RiskEngineOptions) {
   const thresholds = { challenge: 50, block: 80, ...options.thresholds };
   if (thresholds.challenge >= thresholds.block)
     throw new Error('challenge threshold must be lower than block threshold');
-  for (const rule of [...options.rules, ...(options.shadowRules ?? [])]) matchesRule(rule, {});
+  validateRiskRules([...options.rules, ...(options.shadowRules ?? [])]);
 
   return {
     async evaluate(input: RiskEvent): Promise<RiskDecision> {
