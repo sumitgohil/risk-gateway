@@ -85,6 +85,7 @@ export interface ServerDependencies {
   >;
   featureStore: FeatureStore;
   analytics?: AnalyticsWriter;
+  analyticsOutbox?: AnalyticsWriter;
   investigations?: InvestigationStore;
   failurePolicy?: 'fail_open' | 'fail_closed';
   identifierHash?: (value: string) => string;
@@ -273,7 +274,9 @@ export function buildServer(dependencies: ServerDependencies) {
         );
       }
     metrics.record(decision);
-    if (dependencies.analytics)
+    if (dependencies.analyticsOutbox)
+      await dependencies.analyticsOutbox.write(parsed.data, decision);
+    else if (dependencies.analytics)
       void dependencies.analytics
         .write(parsed.data, decision)
         .catch((error: unknown) => request.log.warn({ error }, 'analytics_write_failed'));

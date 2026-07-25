@@ -64,17 +64,21 @@ export function createDecisionEvent(
 
 export function createClickHouseWriter(options: ClickHouseWriterOptions) {
   const fetcher = options.fetch ?? globalThis.fetch;
+  const writeEvent = async (payload: DecisionEvent): Promise<void> => {
+    const headers: Record<string, string> = { 'content-type': 'application/json' };
+    if (options.username)
+      headers.authorization = `Basic ${Buffer.from(`${options.username}:${options.password ?? ''}`).toString('base64')}`;
+    const response = await fetcher(
+      `${options.url}/?query=INSERT%20INTO%20risk_decision_events%20FORMAT%20JSONEachRow`,
+      { method: 'POST', headers, body: `${JSON.stringify(payload)}\n` },
+    );
+    if (!response.ok) throw new Error(`ClickHouse write failed with ${response.status}`);
+  };
   return {
+    writeEvent,
     async write(event: RiskEvent, decision: RiskDecision): Promise<void> {
       const payload = createDecisionEvent(event, decision, options.ipHashSecret);
-      const headers: Record<string, string> = { 'content-type': 'application/json' };
-      if (options.username)
-        headers.authorization = `Basic ${Buffer.from(`${options.username}:${options.password ?? ''}`).toString('base64')}`;
-      const response = await fetcher(
-        `${options.url}/?query=INSERT%20INTO%20risk_decision_events%20FORMAT%20JSONEachRow`,
-        { method: 'POST', headers, body: `${JSON.stringify(payload)}\n` },
-      );
-      if (!response.ok) throw new Error(`ClickHouse write failed with ${response.status}`);
+      await writeEvent(payload);
     },
   };
 }
