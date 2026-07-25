@@ -7,6 +7,12 @@ export interface QueryResult<Row> {
 export interface SqlClient {
   query<Row>(sql: string, values?: unknown[]): Promise<QueryResult<Row>>;
 }
+interface TransactionClient extends SqlClient {
+  release?(): void;
+}
+interface TransactionalSqlClient extends SqlClient {
+  connect?(): Promise<TransactionClient>;
+}
 
 export interface TenantConfig {
   tenantId: string;
@@ -143,7 +149,23 @@ export function hashApiKey(apiKey: string): string {
 }
 
 export class PostgresConfigStore {
-  constructor(private readonly db: SqlClient) {}
+  constructor(private readonly db: TransactionalSqlClient) {}
+
+  private async transaction<T>(operation: (client: SqlClient) => Promise<T>): Promise<T> {
+    if (!this.db.connect) return operation(this.db);
+    const client = await this.db.connect();
+    try {
+      await client.query('BEGIN');
+      const result = await operation(client);
+      await client.query('COMMIT');
+      return result;
+    } catch (error) {
+      await client.query('ROLLBACK');
+      throw error;
+    } finally {
+      client.release?.();
+    }
+  }
 
   async authenticate(apiKey: string): Promise<Principal | undefined> {
     const hash = hashApiKey(apiKey);
@@ -309,12 +331,16 @@ export class PostgresConfigStore {
   }
 
   async setShadowVersion(tenantId: string, version: string, actor: string): Promise<void> {
-    await this.db.query('UPDATE rule_versions SET shadow = false WHERE tenant_id = $1', [tenantId]);
-    await this.db.query(
-      'UPDATE rule_versions SET shadow = true WHERE tenant_id = $1 AND version = $2',
-      [tenantId, version],
-    );
-    await this.audit(tenantId, actor, 'rule_version_shadowed', { version });
+    await this.transaction(async (db) => {
+      await db.query('SELECT pg_advisory_xact_lock(hashtext($1))', [tenantId]);
+      await db.query('UPDATE rule_versions SET shadow = false WHERE tenant_id = $1', [tenantId]);
+      const result = await db.query<{ version: string }>(
+        'UPDATE rule_versions SET shadow = true WHERE tenant_id = $1 AND version = $2 RETURNING version',
+        [tenantId, version],
+      );
+      if (!result.rows[0]) throw new Error('Rule version not found');
+      await this.audit(tenantId, actor, 'rule_version_shadowed', { version }, db);
+    });
   }
 
   async activateRuleVersion(
@@ -323,19 +349,30 @@ export class PostgresConfigStore {
     actor: string,
     action = 'rule_version_activated',
   ): Promise<void> {
-    await this.db.query('UPDATE rule_versions SET active = false WHERE tenant_id = $1', [tenantId]);
-    await this.db.query(
-      'UPDATE rule_versions SET active = true WHERE tenant_id = $1 AND version = $2',
-      [tenantId, version],
-    );
-    await this.audit(tenantId, actor, action, { version });
+    await this.transaction(async (db) => {
+      await db.query('SELECT pg_advisory_xact_lock(hashtext($1))', [tenantId]);
+      await db.query('UPDATE rule_versions SET active = false WHERE tenant_id = $1', [tenantId]);
+      const result = await db.query<{ version: string }>(
+        'UPDATE rule_versions SET active = true WHERE tenant_id = $1 AND version = $2 RETURNING version',
+        [tenantId, version],
+      );
+      if (!result.rows[0]) throw new Error('Rule version not found');
+      await this.audit(tenantId, actor, action, { version }, db);
+    });
   }
 
-  async audit(tenantId: string, actor: string, action: string, payload: unknown): Promise<void> {
-    await this.db.query(
-      'INSERT INTO audit_records (tenant_id, action, payload) VALUES ($1, $2, $3)',
-      [tenantId, `${actor}:${action}`, JSON.stringify(payload)],
-    );
+  async audit(
+    tenantId: string,
+    actor: string,
+    action: string,
+    payload: unknown,
+    db = this.db,
+  ): Promise<void> {
+    await db.query('INSERT INTO audit_records (tenant_id, action, payload) VALUES ($1, $2, $3)', [
+      tenantId,
+      `${actor}:${action}`,
+      JSON.stringify(payload),
+    ]);
   }
 
   async policy(tenantId: string): Promise<TenantDecisionPolicy> {
