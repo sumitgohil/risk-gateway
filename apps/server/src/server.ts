@@ -89,6 +89,7 @@ export interface ServerDependencies {
   failurePolicy?: 'fail_open' | 'fail_closed';
   identifierHash?: (value: string) => string;
   rateLimiter?: ApiKeyRateLimiter;
+  rolloutHashSecret?: string;
   rateLimits?: Partial<{
     evaluationTenantPerMinute: number;
     analyticsPerMinute: number;
@@ -229,13 +230,15 @@ export function buildServer(dependencies: ServerDependencies) {
       rollout && (!rollout.startsAt || new Date(rollout.startsAt) <= new Date())
         ? await dependencies.configStore.ruleVersion(principal.tenantId, rollout.version)
         : undefined;
+    const rolloutSubject = parsed.data.accountId ?? parsed.data.visitorId;
     const rolloutLive =
       candidate &&
       rollout &&
+      rolloutSubject &&
       isInRollout(
-        parsed.data.accountId ?? parsed.data.requestId,
+        `${principal.tenantId}|${candidate.ruleVersion}|${rolloutSubject}`,
         rollout.percentage,
-        parsed.data.tenantId,
+        dependencies.rolloutHashSecret ?? 'development-rollout-secret',
       );
     const engine = createRiskEngine({
       featureStore: dependencies.featureStore,

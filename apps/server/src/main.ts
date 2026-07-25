@@ -17,6 +17,8 @@ await redis.connect();
 const pool = new Pool({ connectionString: process.env.DATABASE_URL });
 const secret = process.env.IP_HASH_SECRET;
 if (!secret) throw new Error('IP_HASH_SECRET must be set');
+const rolloutHashSecret = process.env.ROLLOUT_HASH_SECRET;
+if (!rolloutHashSecret) throw new Error('ROLLOUT_HASH_SECRET must be set');
 const app = buildServer({
   configStore: new PostgresConfigStore(pool),
   featureStore: createRedisFeatureStore(redis, {
@@ -36,6 +38,7 @@ const app = buildServer({
     password: process.env.CLICKHOUSE_PASSWORD,
   }),
   identifierHash: hmacIdentifier(secret),
+  rolloutHashSecret,
   rateLimiter: createApiKeyRateLimiter(redis),
   deliveries: new PostgresWebhookDeliveryStore(pool),
 });
