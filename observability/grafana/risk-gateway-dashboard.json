@@ -1,0 +1,8 @@
+{
+  "title": "Risk Gateway Operations",
+  "panels": [
+    { "title": "Decision rate", "type": "timeseries", "targets": [{ "expr": "sum(rate(risk_gateway_decisions_total[5m])) by (decision)" }] },
+    { "title": "p95 evaluation latency", "type": "timeseries", "targets": [{ "expr": "histogram_quantile(0.95, sum(rate(risk_gateway_evaluation_duration_ms_bucket[5m])) by (le))" }] },
+    { "title": "Degraded decisions", "type": "stat", "targets": [{ "expr": "sum(rate(risk_gateway_decisions_total{degraded=\"true\"}[5m]))" }] }
+  ]
+}
