@@ -28,6 +28,7 @@ clickhouse-data/
 # Logs and runtime state
 logs/
 reports/
+docs/ROADMAP.md
 *.log
 *.pid
 *.seed
