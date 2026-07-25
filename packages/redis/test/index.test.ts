@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   createRedisFeatureStore,
+  ipPrefix,
   slidingWindowLua,
   tokenBucketLua,
   type RedisCommands,
@@ -73,5 +74,29 @@ describe('createRedisFeatureStore', () => {
   it('exports the atomic Lua scripts for operational inspection', () => {
     expect(slidingWindowLua).toContain('ZREMRANGEBYSCORE');
     expect(tokenBucketLua).toContain('HMSET');
+  });
+
+  it('opens its circuit after repeated Redis failures', async () => {
+    const redis = fakeRedis();
+    redis.set = async () => {
+      throw new Error('unavailable');
+    };
+    const store = createRedisFeatureStore(redis, {
+      retryBudget: 0,
+      circuitBreaker: { failureThreshold: 2, resetMs: 60_000 },
+    });
+    const event = { tenantId: 'acme', eventType: 'login', requestId: 'r1', ip: '1.2.3.4' };
+    await expect(store.collect(event)).rejects.toThrow('Redis feature collection failed');
+    await expect(store.collect({ ...event, requestId: 'r2' })).rejects.toThrow(
+      'Redis circuit is open',
+    );
+    await expect(store.collect({ ...event, requestId: 'r3' })).rejects.toThrow(
+      'Redis circuit is open',
+    );
+  });
+
+  it('normalizes IPv4 and IPv6 network prefixes', () => {
+    expect(ipPrefix('203.0.113.42')).toBe('203.0.113.0/24');
+    expect(ipPrefix('2001:db8:85a3::8a2e:370:7334')).toBe('2001:0db8:85a3:0000::/56');
   });
 });
