@@ -1,0 +1,21 @@
+{
+  "name": "@risk-gateway/server",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "vitest run",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "start": "node dist/main.js"
+  },
+  "dependencies": {
+    "@risk-gateway/clickhouse": "workspace:*",
+    "@risk-gateway/config": "workspace:*",
+    "@risk-gateway/core": "workspace:*",
+    "@risk-gateway/redis": "workspace:*",
+    "fastify": "^5.2.1",
+    "pg": "^8.13.1",
+    "redis": "^4.7.0"
+  }
+}

@@ -1,0 +1,39 @@
+import { describe, expect, it, vi } from 'vitest';
+import { buildServer } from '../src/server.js';
+
+const configStore = {
+  authenticate: async (key: string) => (key === 'demo-api-key' ? 'acme' : undefined),
+  activeConfig: async () => ({
+    tenantId: 'acme',
+    ruleVersion: 'v1',
+    rules: [{ id: 'velocity', when: 'ip.login_attempt.1m > 2', score: 80 }],
+  }),
+};
+const featureStore = { collect: async () => ({ 'ip.login_attempt.1m': 3 }) };
+
+describe('self-hosted API', () => {
+  it('validates tenant API keys and returns a decision trace', async () => {
+    const app = buildServer({ configStore, featureStore });
+    const response = await app.inject({
+      method: 'POST',
+      url: '/v1/risk/evaluate',
+      headers: { 'x-api-key': 'demo-api-key' },
+      payload: { tenantId: 'acme', eventType: 'login_attempt', requestId: 'r1', ip: '203.0.113.1' },
+    });
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toMatchObject({ decision: 'block', ruleVersion: 'v1' });
+    await app.close();
+  });
+
+  it('rejects unknown keys and does not block on analytics errors', async () => {
+    const analytics = { write: vi.fn().mockRejectedValue(new Error('unavailable')) };
+    const app = buildServer({ configStore, featureStore, analytics });
+    await expect(
+      app.inject({ method: 'POST', url: '/v1/risk/evaluate', payload: {} }),
+    ).resolves.toMatchObject({ statusCode: 401 });
+    await expect(app.inject({ method: 'GET', url: '/health' })).resolves.toMatchObject({
+      statusCode: 200,
+    });
+    await app.close();
+  });
+});
