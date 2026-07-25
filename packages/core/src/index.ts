@@ -1,15 +1,25 @@
 import { createHmac, randomUUID } from 'node:crypto';
 import { z } from 'zod';
 
-export const riskEventSchema = z.object({
-  tenantId: z.string().min(1),
-  eventType: z.string().min(1),
-  requestId: z.string().min(1),
-  ip: z.string().min(1),
-  accountId: z.string().min(1).optional(),
-  visitorId: z.string().min(1).optional(),
-  outcome: z.enum(['success', 'failure']).optional(),
-});
+export const riskEventSchema = z
+  .object({
+    tenantId: z
+      .string()
+      .min(1)
+      .max(128)
+      .regex(/^[A-Za-z0-9][A-Za-z0-9._-]*$/),
+    eventType: z
+      .string()
+      .min(1)
+      .max(128)
+      .regex(/^[A-Za-z][A-Za-z0-9._-]*$/),
+    requestId: z.string().min(1).max(128),
+    ip: z.string().ip(),
+    accountId: z.string().min(1).max(128).optional(),
+    visitorId: z.string().min(1).max(128).optional(),
+    outcome: z.enum(['success', 'failure']).optional(),
+  })
+  .strict();
 
 export type RiskEvent = z.infer<typeof riskEventSchema>;
 export type RiskAction = 'allow' | 'monitor' | 'challenge' | 'block';

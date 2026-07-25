@@ -1,5 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
-import { createClickHouseWriter, createDecisionEvent, hashIp } from '../src/index.js';
+import {
+  createClickHouseInvestigationStore,
+  createClickHouseWriter,
+  createDecisionEvent,
+  hashIp,
+} from '../src/index.js';
 
 const event = { tenantId: 'acme', eventType: 'login_attempt', requestId: 'r1', ip: '203.0.113.1' };
 const decision = {
@@ -42,5 +47,21 @@ describe('ClickHouse writer', () => {
     });
     await expect(writer.write(event, decision)).rejects.toThrow('500');
     expect(createDecisionEvent(event, decision, 'secret').ipHash).not.toBe(event.ip);
+  });
+
+  it('binds investigation filters as ClickHouse parameters', async () => {
+    const fetch = vi
+      .fn()
+      .mockResolvedValue(new Response(JSON.stringify({ data: [] }), { status: 200 }));
+    const store = createClickHouseInvestigationStore({
+      url: 'http://clickhouse:8123',
+      ipHashSecret: 'secret',
+      fetch,
+    });
+    await store.search({ tenantId: "acme' OR 1=1", decision: 'block', limit: 10 });
+    const requestUrl = new URL(String(fetch.mock.calls[0]?.[0]));
+    expect(String(fetch.mock.calls[0]?.[1]?.body)).toContain('tenantId = {tenantId:String}');
+    expect(requestUrl.searchParams.get('param_tenantId')).toBe("acme' OR 1=1");
+    expect(String(fetch.mock.calls[0]?.[1]?.body)).not.toContain("acme' OR 1=1");
   });
 });

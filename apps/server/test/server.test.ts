@@ -86,4 +86,20 @@ describe('self-hosted API', () => {
     ).resolves.toMatchObject({ statusCode: 200 });
     await app.close();
   });
+
+  it('rejects malformed investigation input with a stable client error', async () => {
+    const app = buildServer({
+      configStore,
+      featureStore,
+      investigations: { search: async () => ({ items: [] }), summary: async () => [] },
+    });
+    const response = await app.inject({
+      method: 'GET',
+      url: '/v1/tenants/acme/decisions?limit=not-a-number',
+      headers: { 'x-api-key': 'demo-api-key' },
+    });
+    expect(response.statusCode).toBe(400);
+    expect(response.json()).toEqual({ error: 'invalid_request' });
+    await app.close();
+  });
 });

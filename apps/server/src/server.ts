@@ -1,5 +1,7 @@
 import { createHmac, randomUUID } from 'node:crypto';
+import helmet from '@fastify/helmet';
 import Fastify from 'fastify';
+import { z } from 'zod';
 import {
   createDegradedDecision,
   createOverrideDecision,
@@ -13,10 +15,6 @@ import type {
   ApiKeyRole,
   PostgresConfigStore,
   Principal,
-  RiskListKind,
-  RiskSubjectType,
-  ReviewOutcome,
-  TenantDecisionPolicy,
   WebhookEvent,
 } from '@risk-gateway/config';
 import type { RiskRule } from '@risk-gateway/core';
@@ -25,6 +23,29 @@ import { RedisFeatureStoreError } from '@risk-gateway/redis';
 import type { ApiKeyRateLimiter } from '@risk-gateway/redis';
 import type { DeliveryHistory } from './webhooks.js';
 import { createMetrics } from './metrics.js';
+import {
+  apiKeyBodySchema,
+  apiKeyPatchSchema,
+  auditQuerySchema,
+  decisionParamsSchema,
+  decisionSearchSchema,
+  idParamsSchema,
+  limitSchema,
+  parseInput,
+  policyBodySchema,
+  reviewBodySchema,
+  reviewQueueQuerySchema,
+  ruleVersionBodySchema,
+  riskListBodySchema,
+  riskListParamsSchema,
+  riskListQuerySchema,
+  rolloutBodySchema,
+  summaryQuerySchema,
+  tenantParamsSchema,
+  versionParamsSchema,
+  webhookBodySchema,
+  webhookEnabledBodySchema,
+} from './validation.js';
 
 export interface AnalyticsWriter {
   write(
@@ -81,8 +102,25 @@ export interface ServerDependencies {
 }
 
 export function buildServer(dependencies: ServerDependencies) {
-  const app = Fastify({ logger: true });
+  const app = Fastify({
+    bodyLimit: 64 * 1024,
+    trustProxy: false,
+    logger: {
+      redact: [
+        'req.headers.x-api-key',
+        'req.body.ip',
+        'req.body.accountId',
+        'req.body.visitorId',
+        'req.body.requestId',
+        'req.body.secret',
+        'res.body.key',
+      ],
+    },
+  });
+  void app.register(helmet, { contentSecurityPolicy: false });
   const metrics = createMetrics();
+  const invalid = (reply: { code(status: number): { send(value: unknown): unknown } }) =>
+    reply.code(400).send({ error: 'invalid_request' });
   app.addHook('onResponse', async (request, reply) => {
     if (request.url.startsWith('/v1/tenants/'))
       metrics.recordManagement(request.routeOptions.url ?? 'tenant_api', reply.statusCode);
@@ -199,59 +237,61 @@ export function buildServer(dependencies: ServerDependencies) {
     return reply.send(decision);
   });
   app.get('/v1/tenants/:tenantId/decisions', async (request, reply) => {
-    const tenantId = (request.params as { tenantId: string }).tenantId;
+    const params = parseInput(tenantParamsSchema, request.params);
+    const query = parseInput(decisionSearchSchema, request.query);
+    if ('error' in params || 'error' in query) return invalid(reply);
+    const tenantId = params.value.tenantId;
     if (!(await authorize(request, tenantId, 'viewer')))
       return reply.code(403).send({ error: 'forbidden' });
     if (!dependencies.investigations)
       return reply.code(503).send({ error: 'analytics_unavailable' });
-    const query = request.query as Record<string, string | undefined>;
-    const limit = Math.min(Math.max(Number(query.limit ?? 50), 1), 100);
     const hash = dependencies.identifierHash ?? ((value: string) => value);
     return dependencies.investigations.search({
       tenantId,
-      limit,
-      cursor: query.cursor,
-      from: query.from,
-      to: query.to,
-      decision: query.decision,
-      ruleVersion: query.ruleVersion,
-      degraded: query.degraded === undefined ? undefined : query.degraded === 'true',
+      limit: query.value.limit,
+      cursor: query.value.cursor,
+      from: query.value.from,
+      to: query.value.to,
+      decision: query.value.decision,
+      ruleVersion: query.value.ruleVersion,
+      degraded: query.value.degraded === undefined ? undefined : query.value.degraded === 'true',
       identifierHashes: {
-        ipHash: query.ip && hash(query.ip),
-        accountIdHash: query.accountId && hash(query.accountId),
-        visitorIdHash: query.visitorId && hash(query.visitorId),
-        requestIdHash: query.requestId && hash(query.requestId),
+        ipHash: query.value.ip && hash(query.value.ip),
+        accountIdHash: query.value.accountId && hash(query.value.accountId),
+        visitorIdHash: query.value.visitorId && hash(query.value.visitorId),
+        requestIdHash: query.value.requestId && hash(query.value.requestId),
       },
     });
   });
   app.get('/v1/tenants/:tenantId/analytics/summary', async (request, reply) => {
-    const tenantId = (request.params as { tenantId: string }).tenantId;
+    const params = parseInput(tenantParamsSchema, request.params);
+    const query = parseInput(summaryQuerySchema, request.query);
+    if ('error' in params || 'error' in query) return invalid(reply);
+    const tenantId = params.value.tenantId;
     if (!(await authorize(request, tenantId, 'viewer')))
       return reply.code(403).send({ error: 'forbidden' });
     if (!dependencies.investigations)
       return reply.code(503).send({ error: 'analytics_unavailable' });
-    const query = request.query as { from?: string; to?: string; bucket?: 'hour' | 'day' };
-    if (query.bucket && !['hour', 'day'].includes(query.bucket))
-      return reply.code(400).send({ error: 'invalid_bucket' });
     return dependencies.investigations.summary({
       tenantId,
-      from: query.from,
-      to: query.to,
-      bucket: query.bucket ?? 'day',
+      from: query.value.from,
+      to: query.value.to,
+      bucket: query.value.bucket,
     });
   });
   app.get('/v1/tenants/:tenantId/review-queue', async (request, reply) => {
-    const tenantId = (request.params as { tenantId: string }).tenantId;
+    const params = parseInput(tenantParamsSchema, request.params);
+    const query = parseInput(reviewQueueQuerySchema, request.query);
+    if ('error' in params || 'error' in query) return invalid(reply);
+    const tenantId = params.value.tenantId;
     if (!(await authorize(request, tenantId, 'viewer')))
       return reply.code(403).send({ error: 'forbidden' });
     if (!dependencies.investigations)
       return reply.code(503).send({ error: 'analytics_unavailable' });
-    const query = request.query as { minRiskScore?: string; limit?: string };
-    const minimum = Number(query.minRiskScore ?? 50);
     const [events, reviews] = await Promise.all([
       dependencies.investigations.search({
         tenantId,
-        limit: Math.min(Number(query.limit ?? 50), 100),
+        limit: query.value.limit,
       }),
       dependencies.configStore.listReviews(tenantId),
     ]);
@@ -260,64 +300,63 @@ export function buildServer(dependencies: ServerDependencies) {
       (event) =>
         !reviewed.has(event.decisionId) &&
         ['challenge', 'block'].includes(event.decision) &&
-        event.riskScore >= minimum,
+        event.riskScore >= query.value.minRiskScore,
     );
   });
   app.get('/v1/tenants/:tenantId/rule-versions', async (request, reply) => {
-    const tenantId = (request.params as { tenantId: string }).tenantId;
+    const params = parseInput(tenantParamsSchema, request.params);
+    if ('error' in params) return invalid(reply);
+    const tenantId = params.value.tenantId;
     if (!(await authorize(request, tenantId, 'viewer')))
       return reply.code(403).send({ error: 'forbidden' });
     return dependencies.configStore.listRuleVersions(tenantId);
   });
   app.get('/v1/tenants/:tenantId/rule-rollout', async (request, reply) => {
-    const tenantId = (request.params as { tenantId: string }).tenantId;
+    const params = parseInput(tenantParamsSchema, request.params);
+    if ('error' in params) return invalid(reply);
+    const tenantId = params.value.tenantId;
     if (!(await authorize(request, tenantId, 'viewer')))
       return reply.code(403).send({ error: 'forbidden' });
     return { rollout: await dependencies.configStore.rollout(tenantId) };
   });
   app.put('/v1/tenants/:tenantId/rule-rollout', async (request, reply) => {
-    const tenantId = (request.params as { tenantId: string }).tenantId;
+    const params = parseInput(tenantParamsSchema, request.params);
+    const body = parseInput(rolloutBodySchema, request.body);
+    if ('error' in params || 'error' in body) return invalid(reply);
+    const tenantId = params.value.tenantId;
     const principal = await authorize(request, tenantId, 'admin');
-    const body = request.body as { version?: string; percentage?: number; startsAt?: string };
-    const percentage = body?.percentage;
-    if (
-      !principal ||
-      !body?.version ||
-      !Number.isInteger(percentage) ||
-      !percentage ||
-      percentage < 1 ||
-      percentage > 100
-    )
-      return reply.code(400).send({ error: 'invalid_rollout' });
-    if (!(await dependencies.configStore.ruleVersion(tenantId, body.version)))
+    if (!principal) return reply.code(403).send({ error: 'forbidden' });
+    if (!(await dependencies.configStore.ruleVersion(tenantId, body.value.version)))
       return reply.code(404).send({ error: 'rule_version_not_found' });
-    await dependencies.configStore.setRollout(
-      tenantId,
-      { version: body.version, percentage, startsAt: body.startsAt },
-      principal.role,
-    );
-    return { version: body.version, percentage, startsAt: body.startsAt };
+    await dependencies.configStore.setRollout(tenantId, body.value, principal.role);
+    return body.value;
   });
   app.delete('/v1/tenants/:tenantId/rule-rollout', async (request, reply) => {
-    const tenantId = (request.params as { tenantId: string }).tenantId;
+    const params = parseInput(tenantParamsSchema, request.params);
+    if ('error' in params) return invalid(reply);
+    const tenantId = params.value.tenantId;
     const principal = await authorize(request, tenantId, 'admin');
     if (!principal) return reply.code(403).send({ error: 'forbidden' });
     await dependencies.configStore.clearRollout(tenantId, principal.role);
     return reply.code(204).send();
   });
   app.get('/v1/tenants/:tenantId/webhooks', async (request, reply) => {
-    const tenantId = (request.params as { tenantId: string }).tenantId;
+    const params = parseInput(tenantParamsSchema, request.params);
+    if ('error' in params) return invalid(reply);
+    const tenantId = params.value.tenantId;
     if (!(await authorize(request, tenantId, 'viewer')))
       return reply.code(403).send({ error: 'forbidden' });
     return dependencies.configStore.listWebhooks(tenantId);
   });
   app.post('/v1/tenants/:tenantId/webhooks', async (request, reply) => {
-    const tenantId = (request.params as { tenantId: string }).tenantId;
+    const params = parseInput(tenantParamsSchema, request.params);
+    const body = parseInput(webhookBodySchema, request.body);
+    if ('error' in params || 'error' in body) return invalid(reply);
+    const tenantId = params.value.tenantId;
     const principal = await authorize(request, tenantId, 'admin');
-    const body = request.body as { url?: string; secret?: string; events?: string[] };
     const supported = ['decision.blocked', 'decision.degraded', 'review.created'];
     try {
-      const destination = body?.url && new URL(body.url);
+      const destination = new URL(body.value.url);
       if (
         !principal ||
         !destination ||
@@ -325,19 +364,17 @@ export function buildServer(dependencies: ServerDependencies) {
         /(^localhost$|^127\.|^10\.|^192\.168\.|^172\.(1[6-9]|2\d|3[0-1])\.)/.test(
           destination.hostname,
         ) ||
-        !body.secret ||
-        !body.events?.length ||
-        body.events.some((event) => !supported.includes(event))
+        body.value.events.some((event) => !supported.includes(event))
       )
-        return reply.code(400).send({ error: 'invalid_webhook' });
+        return invalid(reply);
       return reply
         .code(201)
         .send(
           await dependencies.configStore.createWebhook(
             tenantId,
             destination.toString(),
-            body.secret,
-            body.events as WebhookEvent[],
+            body.value.secret,
+            body.value.events,
             principal.role,
           ),
         );
@@ -346,134 +383,138 @@ export function buildServer(dependencies: ServerDependencies) {
     }
   });
   app.patch('/v1/tenants/:tenantId/webhooks/:id', async (request, reply) => {
-    const params = request.params as { tenantId: string; id: string };
-    const principal = await authorize(request, params.tenantId, 'admin');
-    const enabled = (request.body as { enabled?: boolean })?.enabled;
-    if (!principal || typeof enabled !== 'boolean')
-      return reply.code(400).send({ error: 'invalid_webhook' });
+    const params = parseInput(idParamsSchema, request.params);
+    const body = parseInput(webhookEnabledBodySchema, request.body);
+    if ('error' in params || 'error' in body) return invalid(reply);
+    const principal = await authorize(request, params.value.tenantId, 'admin');
+    if (!principal) return reply.code(403).send({ error: 'forbidden' });
     if (
       !(await dependencies.configStore.setWebhookEnabled(
-        params.tenantId,
-        params.id,
-        enabled,
+        params.value.tenantId,
+        params.value.id,
+        body.value.enabled,
         principal.role,
       ))
     )
       return reply.code(404).send({ error: 'webhook_not_found' });
-    return { id: params.id, enabled };
+    return { id: params.value.id, enabled: body.value.enabled };
   });
   app.get('/v1/tenants/:tenantId/audit-records', async (request, reply) => {
-    const tenantId = (request.params as { tenantId: string }).tenantId;
+    const params = parseInput(tenantParamsSchema, request.params);
+    const query = parseInput(auditQuerySchema, request.query);
+    if ('error' in params || 'error' in query) return invalid(reply);
+    const tenantId = params.value.tenantId;
     if (!(await authorize(request, tenantId, 'viewer')))
       return reply.code(403).send({ error: 'forbidden' });
-    const query = request.query as { limit?: string; before?: string };
     return dependencies.configStore.listAuditRecords(
       tenantId,
-      Math.min(Number(query.limit ?? 50), 100),
-      query.before,
+      query.value.limit,
+      query.value.before,
     );
   });
   app.post('/v1/tenants/:tenantId/rule-versions', async (request, reply) => {
-    const tenantId = (request.params as { tenantId: string }).tenantId;
+    const params = parseInput(tenantParamsSchema, request.params);
+    const body = parseInput(ruleVersionBodySchema, request.body);
+    if ('error' in params || 'error' in body) return invalid(reply);
+    const tenantId = params.value.tenantId;
     const principal = await authorize(request, tenantId, 'analyst');
     if (!principal) return reply.code(403).send({ error: 'forbidden' });
-    const body = request.body as { version?: string; rules?: RiskRule[] };
-    if (!body?.version || !Array.isArray(body.rules))
-      return reply.code(400).send({ error: 'invalid_rule_version' });
     await dependencies.configStore.createRuleVersion(
       tenantId,
-      body.version,
-      body.rules,
+      body.value.version,
+      body.value.rules as RiskRule[],
       principal.role,
     );
-    return reply.code(201).send({ version: body.version, state: 'draft' });
+    return reply.code(201).send({ version: body.value.version, state: 'draft' });
   });
   app.post('/v1/tenants/:tenantId/rule-versions/:version/shadow', async (request, reply) => {
-    const params = request.params as { tenantId: string; version: string };
-    const principal = await authorize(request, params.tenantId, 'analyst');
+    const params = parseInput(versionParamsSchema, request.params);
+    if ('error' in params) return invalid(reply);
+    const principal = await authorize(request, params.value.tenantId, 'analyst');
     if (!principal) return reply.code(403).send({ error: 'forbidden' });
     await dependencies.configStore.setShadowVersion(
-      params.tenantId,
-      params.version,
+      params.value.tenantId,
+      params.value.version,
       principal.role,
     );
-    return { version: params.version, state: 'shadow' };
+    return { version: params.value.version, state: 'shadow' };
   });
   app.post('/v1/tenants/:tenantId/rule-versions/:version/activate', async (request, reply) => {
-    const params = request.params as { tenantId: string; version: string };
-    const principal = await authorize(request, params.tenantId, 'admin');
+    const params = parseInput(versionParamsSchema, request.params);
+    if ('error' in params) return invalid(reply);
+    const principal = await authorize(request, params.value.tenantId, 'admin');
     if (!principal) return reply.code(403).send({ error: 'forbidden' });
     await dependencies.configStore.activateRuleVersion(
-      params.tenantId,
-      params.version,
+      params.value.tenantId,
+      params.value.version,
       principal.role,
     );
-    return { version: params.version, state: 'active' };
+    return { version: params.value.version, state: 'active' };
   });
   app.post('/v1/tenants/:tenantId/rule-versions/:version/rollback', async (request, reply) => {
-    const params = request.params as { tenantId: string; version: string };
-    const principal = await authorize(request, params.tenantId, 'admin');
+    const params = parseInput(versionParamsSchema, request.params);
+    if ('error' in params) return invalid(reply);
+    const principal = await authorize(request, params.value.tenantId, 'admin');
     if (!principal) return reply.code(403).send({ error: 'forbidden' });
     await dependencies.configStore.activateRuleVersion(
-      params.tenantId,
-      params.version,
+      params.value.tenantId,
+      params.value.version,
       principal.role,
       'rule_version_rolled_back',
     );
-    return { version: params.version, state: 'active' };
+    return { version: params.value.version, state: 'active' };
   });
   app.get('/v1/tenants/:tenantId/decision-policy', async (request, reply) => {
-    const tenantId = (request.params as { tenantId: string }).tenantId;
+    const params = parseInput(tenantParamsSchema, request.params);
+    if ('error' in params) return invalid(reply);
+    const tenantId = params.value.tenantId;
     if (!(await authorize(request, tenantId, 'viewer')))
       return reply.code(403).send({ error: 'forbidden' });
     return dependencies.configStore.policy(tenantId);
   });
   app.put('/v1/tenants/:tenantId/decision-policy', async (request, reply) => {
-    const tenantId = (request.params as { tenantId: string }).tenantId;
+    const params = parseInput(tenantParamsSchema, request.params);
+    const policy = parseInput(policyBodySchema, request.body);
+    if ('error' in params || 'error' in policy) return invalid(reply);
+    const tenantId = params.value.tenantId;
     const principal = await authorize(request, tenantId, 'admin');
-    const policy = request.body as TenantDecisionPolicy;
-    if (!principal || !['fail_open', 'fail_closed'].includes(policy?.redisFailurePolicy))
-      return reply.code(403).send({ error: 'forbidden' });
-    await dependencies.configStore.setPolicy(tenantId, policy, principal.role);
-    return policy;
+    if (!principal) return reply.code(403).send({ error: 'forbidden' });
+    await dependencies.configStore.setPolicy(tenantId, policy.value, principal.role);
+    return policy.value;
   });
   app.post('/v1/tenants/:tenantId/risk-lists/:kind', async (request, reply) => {
-    const params = request.params as { tenantId: string; kind: RiskListKind };
-    const principal = await authorize(request, params.tenantId, 'admin');
-    const body = request.body as { subjectType?: RiskSubjectType; value?: string };
-    if (
-      !principal ||
-      !['allow', 'block'].includes(params.kind) ||
-      !body?.subjectType ||
-      !body.value
-    )
-      return reply.code(403).send({ error: 'forbidden' });
+    const params = parseInput(riskListParamsSchema, request.params);
+    const body = parseInput(riskListBodySchema, request.body);
+    if ('error' in params || 'error' in body) return invalid(reply);
+    const principal = await authorize(request, params.value.tenantId, 'admin');
+    if (!principal) return reply.code(403).send({ error: 'forbidden' });
     await dependencies.configStore.addRiskListEntry(
-      params.tenantId,
-      params.kind,
-      body.subjectType,
-      (dependencies.identifierHash ?? ((value: string) => value))(body.value),
+      params.value.tenantId,
+      params.value.kind,
+      body.value.subjectType,
+      (dependencies.identifierHash ?? ((value: string) => value))(body.value.value),
       principal.role,
     );
-    return reply.code(201).send({ kind: params.kind, subjectType: body.subjectType });
+    return reply.code(201).send({ kind: params.value.kind, subjectType: body.value.subjectType });
   });
   app.get('/v1/tenants/:tenantId/risk-lists', async (request, reply) => {
-    const tenantId = (request.params as { tenantId: string }).tenantId;
+    const params = parseInput(tenantParamsSchema, request.params);
+    const query = parseInput(riskListQuerySchema, request.query);
+    if ('error' in params || 'error' in query) return invalid(reply);
+    const tenantId = params.value.tenantId;
     if (!(await authorize(request, tenantId, 'viewer')))
       return reply.code(403).send({ error: 'forbidden' });
-    const kind = (request.query as { kind?: RiskListKind }).kind;
-    if (kind && !['allow', 'block'].includes(kind))
-      return reply.code(400).send({ error: 'invalid_kind' });
-    return dependencies.configStore.listRiskListEntries(tenantId, kind);
+    return dependencies.configStore.listRiskListEntries(tenantId, query.value.kind);
   });
   app.delete('/v1/tenants/:tenantId/risk-lists/:id', async (request, reply) => {
-    const params = request.params as { tenantId: string; id: string };
-    const principal = await authorize(request, params.tenantId, 'admin');
+    const params = parseInput(idParamsSchema, request.params);
+    if ('error' in params) return invalid(reply);
+    const principal = await authorize(request, params.value.tenantId, 'admin');
     if (!principal) return reply.code(403).send({ error: 'forbidden' });
     if (
       !(await dependencies.configStore.removeRiskListEntry(
-        params.tenantId,
-        params.id,
+        params.value.tenantId,
+        params.value.id,
         principal.role,
       ))
     )
@@ -481,124 +522,127 @@ export function buildServer(dependencies: ServerDependencies) {
     return reply.code(204).send();
   });
   app.get('/v1/tenants/:tenantId/api-keys', async (request, reply) => {
-    const tenantId = (request.params as { tenantId: string }).tenantId;
+    const params = parseInput(tenantParamsSchema, request.params);
+    if ('error' in params) return invalid(reply);
+    const tenantId = params.value.tenantId;
     if (!(await authorize(request, tenantId, 'admin')))
       return reply.code(403).send({ error: 'forbidden' });
     return dependencies.configStore.listApiKeys(tenantId);
   });
   app.post('/v1/tenants/:tenantId/api-keys', async (request, reply) => {
-    const tenantId = (request.params as { tenantId: string }).tenantId;
+    const params = parseInput(tenantParamsSchema, request.params);
+    const body = parseInput(apiKeyBodySchema, request.body);
+    if ('error' in params || 'error' in body) return invalid(reply);
+    const tenantId = params.value.tenantId;
     const principal = await authorize(request, tenantId, 'admin');
-    const body = request.body as {
-      label?: string;
-      role?: ApiKeyRole;
-      expiresAt?: string;
-      rateLimitPerMinute?: number;
-    };
-    if (
-      !principal ||
-      !body?.label ||
-      !body.role ||
-      !['viewer', 'analyst', 'admin'].includes(body.role)
-    )
-      return reply.code(400).send({ error: 'invalid_api_key' });
+    if (!principal) return reply.code(403).send({ error: 'forbidden' });
     return reply
       .code(201)
       .send(
         await dependencies.configStore.createApiKey(
           tenantId,
-          body.label,
-          body.role,
-          body.expiresAt,
-          body.rateLimitPerMinute,
+          body.value.label,
+          body.value.role,
+          body.value.expiresAt,
+          body.value.rateLimitPerMinute,
           principal.role,
         ),
       );
   });
   app.delete('/v1/tenants/:tenantId/api-keys/:id', async (request, reply) => {
-    const params = request.params as { tenantId: string; id: string };
-    const principal = await authorize(request, params.tenantId, 'admin');
+    const params = parseInput(idParamsSchema, request.params);
+    if ('error' in params) return invalid(reply);
+    const principal = await authorize(request, params.value.tenantId, 'admin');
     if (!principal) return reply.code(403).send({ error: 'forbidden' });
-    if (!(await dependencies.configStore.revokeApiKey(params.tenantId, params.id, principal.role)))
+    if (
+      !(await dependencies.configStore.revokeApiKey(
+        params.value.tenantId,
+        params.value.id,
+        principal.role,
+      ))
+    )
       return reply.code(404).send({ error: 'api_key_not_found' });
     return reply.code(204).send();
   });
   app.patch('/v1/tenants/:tenantId/api-keys/:id', async (request, reply) => {
-    const params = request.params as { tenantId: string; id: string };
-    const principal = await authorize(request, params.tenantId, 'admin');
-    const body = request.body as { expiresAt?: string | null; rateLimitPerMinute?: number | null };
-    if (
-      !principal ||
-      !body ||
-      (body.rateLimitPerMinute !== undefined &&
-        body.rateLimitPerMinute !== null &&
-        (!Number.isInteger(body.rateLimitPerMinute) || body.rateLimitPerMinute < 1))
-    )
-      return reply.code(400).send({ error: 'invalid_api_key' });
+    const params = parseInput(idParamsSchema, request.params);
+    const body = parseInput(apiKeyPatchSchema, request.body);
+    if ('error' in params || 'error' in body) return invalid(reply);
+    const principal = await authorize(request, params.value.tenantId, 'admin');
+    if (!principal) return reply.code(403).send({ error: 'forbidden' });
     const updater = dependencies.configStore as typeof dependencies.configStore & {
       updateApiKey?: (
         tenantId: string,
         id: string,
-        changes: typeof body,
+        changes: { expiresAt?: string | null; rateLimitPerMinute?: number | null },
         actor: string,
       ) => Promise<unknown>;
     };
     if (!updater.updateApiKey) return reply.code(503).send({ error: 'key_updates_unavailable' });
-    const metadata = await updater.updateApiKey(params.tenantId, params.id, body, principal.role);
+    const metadata = await updater.updateApiKey(
+      params.value.tenantId,
+      params.value.id,
+      body.value,
+      principal.role,
+    );
     return metadata ? reply.send(metadata) : reply.code(404).send({ error: 'api_key_not_found' });
   });
   app.get('/v1/tenants/:tenantId/webhook-deliveries', async (request, reply) => {
-    const tenantId = (request.params as { tenantId: string }).tenantId;
+    const params = parseInput(tenantParamsSchema, request.params);
+    const query = parseInput(z.object({ limit: limitSchema }).strict(), request.query);
+    if ('error' in params || 'error' in query) return invalid(reply);
+    const tenantId = params.value.tenantId;
     if (!(await authorize(request, tenantId, 'viewer')))
       return reply.code(403).send({ error: 'forbidden' });
     if (!dependencies.deliveries) return reply.code(503).send({ error: 'delivery_unavailable' });
-    const limit = Math.min(
-      Math.max(Number((request.query as { limit?: string }).limit ?? 50), 1),
-      100,
-    );
-    return dependencies.deliveries.list(tenantId, limit);
+    return dependencies.deliveries.list(tenantId, query.value.limit);
   });
   app.post('/v1/tenants/:tenantId/webhook-deliveries/:id/retry', async (request, reply) => {
-    const params = request.params as { tenantId: string; id: string };
-    if (!(await authorize(request, params.tenantId, 'admin')))
+    const params = parseInput(idParamsSchema, request.params);
+    if ('error' in params) return invalid(reply);
+    if (!(await authorize(request, params.value.tenantId, 'admin')))
       return reply.code(403).send({ error: 'forbidden' });
     if (!dependencies.deliveries) return reply.code(503).send({ error: 'delivery_unavailable' });
-    return (await dependencies.deliveries.retryNow(params.tenantId, params.id))
-      ? { id: params.id, status: 'pending' }
+    return (await dependencies.deliveries.retryNow(params.value.tenantId, params.value.id))
+      ? { id: params.value.id, status: 'pending' }
       : reply.code(404).send({ error: 'delivery_not_found' });
   });
   app.get('/v1/tenants/:tenantId/reviews', async (request, reply) => {
-    const tenantId = (request.params as { tenantId: string }).tenantId;
+    const params = parseInput(tenantParamsSchema, request.params);
+    if ('error' in params) return invalid(reply);
+    const tenantId = params.value.tenantId;
     if (!(await authorize(request, tenantId, 'viewer')))
       return reply.code(403).send({ error: 'forbidden' });
     return dependencies.configStore.listReviews(tenantId);
   });
   app.post('/v1/tenants/:tenantId/decisions/:decisionId/reviews', async (request, reply) => {
-    const params = request.params as { tenantId: string; decisionId: string };
-    const principal = await authorize(request, params.tenantId, 'analyst');
-    const body = request.body as { outcome?: ReviewOutcome; note?: string };
-    if (
-      !principal ||
-      !body?.outcome ||
-      !['confirmed_fraud', 'false_positive', 'inconclusive'].includes(body.outcome)
-    )
-      return reply.code(403).send({ error: 'forbidden' });
-    await dependencies.configStore.addReview(params.tenantId, {
-      decisionId: params.decisionId,
-      outcome: body.outcome,
-      note: body.note,
+    const params = parseInput(decisionParamsSchema, request.params);
+    const body = parseInput(reviewBodySchema, request.body);
+    if ('error' in params || 'error' in body) return invalid(reply);
+    const principal = await authorize(request, params.value.tenantId, 'analyst');
+    if (!principal) return reply.code(403).send({ error: 'forbidden' });
+    await dependencies.configStore.addReview(params.value.tenantId, {
+      decisionId: params.value.decisionId,
+      outcome: body.value.outcome,
+      note: body.value.note,
       reviewer: principal.role,
     });
     if (dependencies.deliveries)
       void dependencies.deliveries
-        .enqueue(params.tenantId, 'review.created', randomUUID(), {
-          id: params.decisionId,
+        .enqueue(params.value.tenantId, 'review.created', randomUUID(), {
+          id: params.value.decisionId,
           type: 'review.created',
-          tenantId: params.tenantId,
-          review: { decisionId: params.decisionId, outcome: body.outcome, note: body.note },
+          tenantId: params.value.tenantId,
+          review: {
+            decisionId: params.value.decisionId,
+            outcome: body.value.outcome,
+            note: body.value.note,
+          },
         })
         .catch((error: unknown) => request.log.warn({ error }, 'webhook_enqueue_failed'));
-    return reply.code(201).send({ decisionId: params.decisionId, outcome: body.outcome });
+    return reply
+      .code(201)
+      .send({ decisionId: params.value.decisionId, outcome: body.value.outcome });
   });
   return app;
 }
