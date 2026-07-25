@@ -60,6 +60,7 @@ export interface ApiKeyRateLimiter {
     tenantId: string,
     keyId: string,
     perMinute: number,
+    scope?: 'evaluation' | 'analytics' | 'management' | 'key_creation' | 'authentication',
   ): Promise<{ allowed: boolean; retryAfterSeconds: number }>;
 }
 
@@ -82,9 +83,9 @@ export function createApiKeyRateLimiter(
   prefix = 'risk-gateway:v1',
 ): ApiKeyRateLimiter {
   return {
-    async consume(tenantId, keyId, perMinute) {
+    async consume(tenantId, keyId, perMinute, scope = 'evaluation') {
       const raw = await client.eval(apiKeyRateLimitLua, {
-        keys: [`${prefix}:rate-limit:${tenantId}:${keyId}`],
+        keys: [`${prefix}:rate-limit:${scope}:${tenantId}:${keyId}`],
         arguments: [String(Date.now()), String(perMinute), String(perMinute / 60)],
       });
       const values = raw as [number, number];

@@ -102,4 +102,24 @@ describe('self-hosted API', () => {
     expect(response.json()).toEqual({ error: 'invalid_request' });
     await app.close();
   });
+
+  it('enforces tenant evaluation limits before evaluating a request', async () => {
+    const app = buildServer({
+      configStore,
+      featureStore,
+      rateLimiter: {
+        consume: async () => ({ allowed: false, retryAfterSeconds: 12 }),
+      },
+    });
+    const response = await app.inject({
+      method: 'POST',
+      url: '/v1/risk/evaluate',
+      headers: { 'x-api-key': 'demo-api-key' },
+      payload: { tenantId: 'acme', eventType: 'login_attempt', requestId: 'r1', ip: '203.0.113.1' },
+    });
+    expect(response.statusCode).toBe(429);
+    expect(response.headers['retry-after']).toBe('12');
+    expect(response.json()).toEqual({ error: 'rate_limited' });
+    await app.close();
+  });
 });
