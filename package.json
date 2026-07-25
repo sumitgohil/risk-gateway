@@ -16,6 +16,7 @@
     "format:check": "prettier --check .",
     "typecheck": "pnpm --recursive run build && pnpm --recursive run typecheck",
     "emulate": "tsx scripts/emulate.ts",
+    "migrate": "pnpm --filter @risk-gateway/server migrate",
     "pack:check": "tsx scripts/pack-check.ts",
     "terraform:check": "terraform -chdir=infra/terraform fmt -check && terraform -chdir=infra/terraform validate"
   },
