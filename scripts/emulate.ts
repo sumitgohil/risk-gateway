@@ -193,6 +193,25 @@ async function main() {
     );
     control.push(
       await expectStatus(
+        'expression_rule_draft',
+        '/v1/tenants/acme/rule-versions',
+        'POST',
+        {
+          version: 'v3-expression',
+          rules: [
+            {
+              id: 'high-value-country-mismatch',
+              when: 'payload.transaction.amount >= 1000 AND payload.cardCountry != payload.ipCountry',
+              score: 90,
+              reason: 'high_value_country_mismatch',
+            },
+          ],
+        },
+        201,
+      ),
+    );
+    control.push(
+      await expectStatus(
         'webhook_create',
         '/v1/tenants/acme/webhooks',
         'POST',
@@ -242,6 +261,27 @@ async function main() {
         200,
       ),
     );
+    control.push(
+      await expectStatus(
+        'expression_rule_activate',
+        '/v1/tenants/acme/rule-versions/v3-expression/activate',
+        'POST',
+        undefined,
+        200,
+      ),
+    );
+    const expressionDecision = await evaluate('expression-rule', {
+      ip: '198.51.100.220',
+      accountId: 'expression-account',
+      outcome: 'success',
+      payload: { transaction: { amount: 1500 }, cardCountry: 'RU', ipCountry: 'US' },
+    });
+    if (
+      expressionDecision.decision !== 'block' ||
+      !expressionDecision.reasons?.includes('high_value_country_mismatch')
+    )
+      throw new Error('expected compound payload rule to block');
+    results.push(expressionDecision);
     control.push(
       await expectStatus(
         'rule_rollback',
