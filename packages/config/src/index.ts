@@ -31,6 +31,14 @@ export interface TenantDecisionPolicy {
 }
 export type RiskListKind = 'allow' | 'block';
 export type RiskSubjectType = 'ip' | 'account' | 'visitor' | 'request';
+export type ReviewOutcome = 'confirmed_fraud' | 'false_positive' | 'inconclusive';
+export interface DecisionReview {
+  decisionId: string;
+  outcome: ReviewOutcome;
+  note?: string;
+  reviewer: string;
+  createdAt?: string;
+}
 
 type ConfigRow = { tenant_id: string; version: string; rules: RiskRule[] };
 type ApiKeyRow = { key_hash: string; tenant_id: string; role: ApiKeyRole };
@@ -208,5 +216,36 @@ export class PostgresConfigStore {
       [tenantId, ...entries.flatMap(([type, value]) => [type, value])],
     );
     return rows[0]?.kind;
+  }
+
+  async addReview(tenantId: string, review: DecisionReview): Promise<void> {
+    await this.db.query(
+      'INSERT INTO decision_reviews (tenant_id, decision_id, outcome, note, reviewer) VALUES ($1, $2, $3, $4, $5)',
+      [tenantId, review.decisionId, review.outcome, review.note ?? null, review.reviewer],
+    );
+    await this.audit(tenantId, review.reviewer, 'decision_reviewed', {
+      decisionId: review.decisionId,
+      outcome: review.outcome,
+    });
+  }
+
+  async listReviews(tenantId: string): Promise<DecisionReview[]> {
+    const { rows } = await this.db.query<{
+      decision_id: string;
+      outcome: ReviewOutcome;
+      note: string | null;
+      reviewer: string;
+      created_at: string;
+    }>(
+      'SELECT decision_id, outcome, note, reviewer, created_at FROM decision_reviews WHERE tenant_id = $1 ORDER BY created_at DESC',
+      [tenantId],
+    );
+    return rows.map((row) => ({
+      decisionId: row.decision_id,
+      outcome: row.outcome,
+      note: row.note ?? undefined,
+      reviewer: row.reviewer,
+      createdAt: row.created_at,
+    }));
   }
 }

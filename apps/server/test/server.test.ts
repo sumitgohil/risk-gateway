@@ -17,6 +17,8 @@ const configStore = {
   setPolicy: async () => undefined,
   addRiskListEntry: async () => undefined,
   matchRiskList: async () => undefined,
+  addReview: async () => undefined,
+  listReviews: async () => [],
 };
 const featureStore = { collect: async () => ({ 'ip.login_attempt.1m': 3 }) };
 

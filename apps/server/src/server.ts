@@ -14,6 +14,7 @@ import type {
   Principal,
   RiskListKind,
   RiskSubjectType,
+  ReviewOutcome,
   TenantDecisionPolicy,
 } from '@risk-gateway/config';
 import type { RiskRule } from '@risk-gateway/core';
@@ -39,6 +40,8 @@ export interface ServerDependencies {
     | 'setPolicy'
     | 'addRiskListEntry'
     | 'matchRiskList'
+    | 'addReview'
+    | 'listReviews'
   >;
   featureStore: FeatureStore;
   analytics?: AnalyticsWriter;
@@ -206,6 +209,30 @@ export function buildServer(dependencies: ServerDependencies) {
       principal.role,
     );
     return reply.code(201).send({ kind: params.kind, subjectType: body.subjectType });
+  });
+  app.get('/v1/tenants/:tenantId/reviews', async (request, reply) => {
+    const tenantId = (request.params as { tenantId: string }).tenantId;
+    if (!(await authorize(request, tenantId, 'viewer')))
+      return reply.code(403).send({ error: 'forbidden' });
+    return dependencies.configStore.listReviews(tenantId);
+  });
+  app.post('/v1/tenants/:tenantId/decisions/:decisionId/reviews', async (request, reply) => {
+    const params = request.params as { tenantId: string; decisionId: string };
+    const principal = await authorize(request, params.tenantId, 'analyst');
+    const body = request.body as { outcome?: ReviewOutcome; note?: string };
+    if (
+      !principal ||
+      !body?.outcome ||
+      !['confirmed_fraud', 'false_positive', 'inconclusive'].includes(body.outcome)
+    )
+      return reply.code(403).send({ error: 'forbidden' });
+    await dependencies.configStore.addReview(params.tenantId, {
+      decisionId: params.decisionId,
+      outcome: body.outcome,
+      note: body.note,
+      reviewer: principal.role,
+    });
+    return reply.code(201).send({ decisionId: params.decisionId, outcome: body.outcome });
   });
   return app;
 }
