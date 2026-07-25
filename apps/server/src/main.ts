@@ -22,5 +22,6 @@ const app = buildServer({
     username: process.env.CLICKHOUSE_USER,
     password: process.env.CLICKHOUSE_PASSWORD,
   }),
+  identifierHash: hmacIdentifier(secret),
 });
 await app.listen({ port: Number(process.env.SERVER_PORT ?? 3000), host: '0.0.0.0' });

@@ -25,6 +25,12 @@ export interface RuleVersion {
   shadow: boolean;
   createdAt?: string;
 }
+export interface TenantDecisionPolicy {
+  redisFailurePolicy: 'fail_open' | 'fail_closed';
+  shadowVersion?: string;
+}
+export type RiskListKind = 'allow' | 'block';
+export type RiskSubjectType = 'ip' | 'account' | 'visitor' | 'request';
 
 type ConfigRow = { tenant_id: string; version: string; rules: RiskRule[] };
 type ApiKeyRow = { key_hash: string; tenant_id: string; role: ApiKeyRole };
@@ -144,5 +150,63 @@ export class PostgresConfigStore {
       'INSERT INTO audit_records (tenant_id, action, payload) VALUES ($1, $2, $3)',
       [tenantId, `${actor}:${action}`, JSON.stringify(payload)],
     );
+  }
+
+  async policy(tenantId: string): Promise<TenantDecisionPolicy> {
+    const { rows } = await this.db.query<{
+      redis_failure_policy: TenantDecisionPolicy['redisFailurePolicy'];
+      shadow_version: string | null;
+    }>(
+      'SELECT redis_failure_policy, shadow_version FROM tenant_decision_settings WHERE tenant_id = $1',
+      [tenantId],
+    );
+    const row = rows[0];
+    return row
+      ? {
+          redisFailurePolicy: row.redis_failure_policy,
+          shadowVersion: row.shadow_version ?? undefined,
+        }
+      : { redisFailurePolicy: 'fail_open' };
+  }
+
+  async setPolicy(tenantId: string, policy: TenantDecisionPolicy, actor: string): Promise<void> {
+    await this.db.query(
+      `INSERT INTO tenant_decision_settings (tenant_id, redis_failure_policy, shadow_version)
+       VALUES ($1, $2, $3) ON CONFLICT (tenant_id) DO UPDATE SET redis_failure_policy = EXCLUDED.redis_failure_policy, shadow_version = EXCLUDED.shadow_version`,
+      [tenantId, policy.redisFailurePolicy, policy.shadowVersion ?? null],
+    );
+    await this.audit(tenantId, actor, 'decision_policy_updated', policy);
+  }
+
+  async addRiskListEntry(
+    tenantId: string,
+    kind: RiskListKind,
+    subjectType: RiskSubjectType,
+    valueHash: string,
+    actor: string,
+  ): Promise<void> {
+    await this.db.query(
+      'INSERT INTO risk_list_entries (tenant_id, kind, subject_type, value_hash, created_by) VALUES ($1, $2, $3, $4, $5) ON CONFLICT DO NOTHING',
+      [tenantId, kind, subjectType, valueHash, actor],
+    );
+    await this.audit(tenantId, actor, 'risk_list_entry_added', { kind, subjectType });
+  }
+
+  async matchRiskList(
+    tenantId: string,
+    values: Partial<Record<RiskSubjectType, string>>,
+  ): Promise<RiskListKind | undefined> {
+    const entries = Object.entries(values).filter((entry): entry is [RiskSubjectType, string] =>
+      Boolean(entry[1]),
+    );
+    if (!entries.length) return undefined;
+    const placeholders = entries
+      .map((_, index) => `($${index * 2 + 2}, $${index * 2 + 3})`)
+      .join(', ');
+    const { rows } = await this.db.query<{ kind: RiskListKind }>(
+      `SELECT kind FROM risk_list_entries WHERE tenant_id = $1 AND (subject_type, value_hash) IN (${placeholders}) ORDER BY CASE kind WHEN 'block' THEN 0 ELSE 1 END LIMIT 1`,
+      [tenantId, ...entries.flatMap(([type, value]) => [type, value])],
+    );
+    return rows[0]?.kind;
   }
 }

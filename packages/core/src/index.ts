@@ -156,6 +156,25 @@ export function createDegradedDecision(
   };
 }
 
+export function createOverrideDecision(
+  decision: Exclude<RiskAction, 'monitor'>,
+  reason: string,
+  ruleVersion = 'list-override',
+): Omit<RiskDecision, 'shadow'> {
+  return {
+    decisionId: randomUUID(),
+    decision,
+    riskScore: decision === 'block' ? 100 : 0,
+    reasons: [reason],
+    matchedRules: [],
+    features: {},
+    evaluationMs: 0,
+    ruleVersion,
+    degraded: false,
+    dependencyFailures: [],
+  };
+}
+
 export function createRiskEngine(options: RiskEngineOptions) {
   const thresholds = { challenge: 50, block: 80, ...options.thresholds };
   if (thresholds.challenge >= thresholds.block)
