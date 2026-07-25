@@ -3,7 +3,9 @@ import { buildServer } from '../src/server.js';
 
 const configStore = {
   authenticate: async (key: string) =>
-    key === 'demo-api-key' ? { tenantId: 'acme', role: 'admin' as const } : undefined,
+    key === 'demo-api-key'
+      ? { keyId: 'demo-key', tenantId: 'acme', role: 'admin' as const }
+      : undefined,
   activeConfig: async () => ({
     tenantId: 'acme',
     ruleVersion: 'v1',
@@ -25,9 +27,10 @@ const configStore = {
   listApiKeys: async () => [],
   createApiKey: async () => ({
     key: 'rg_live_test',
-    metadata: { id: 'key-1', role: 'viewer' as const, createdAt: 'now' },
+    metadata: { id: 'key-1', role: 'viewer' as const, createdAt: 'now', rotationDue: false },
   }),
   revokeApiKey: async () => true,
+  markApiKeyUsed: async () => undefined,
   rollout: async () => undefined,
   ruleVersion: async () => undefined,
   setRollout: async () => undefined,

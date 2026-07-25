@@ -58,6 +58,7 @@ export interface ServerDependencies {
     | 'listWebhooks'
     | 'createWebhook'
     | 'setWebhookEnabled'
+    | 'markApiKeyUsed'
   >;
   featureStore: FeatureStore;
   analytics?: AnalyticsWriter;
@@ -88,6 +89,7 @@ export function buildServer(dependencies: ServerDependencies) {
     if (typeof apiKey !== 'string') return undefined;
     const principal = await dependencies.configStore.authenticate(apiKey);
     if (!principal || principal.tenantId !== tenantId) return undefined;
+    void dependencies.configStore.markApiKeyUsed(principal.keyId);
     const ranks: Record<ApiKeyRole, number> = { viewer: 1, analyst: 2, admin: 3 };
     return ranks[principal.role] >= ranks[required] ? principal : undefined;
   };
@@ -96,6 +98,7 @@ export function buildServer(dependencies: ServerDependencies) {
     if (typeof apiKey !== 'string') return reply.code(401).send({ error: 'missing_api_key' });
     const principal = await dependencies.configStore.authenticate(apiKey);
     if (!principal) return reply.code(401).send({ error: 'invalid_api_key' });
+    void dependencies.configStore.markApiKeyUsed(principal.keyId);
     const parsed = riskEventSchema.safeParse(request.body);
     if (!parsed.success)
       return reply.code(400).send({ error: 'invalid_event', details: parsed.error.flatten() });
@@ -446,7 +449,12 @@ export function buildServer(dependencies: ServerDependencies) {
   app.post('/v1/tenants/:tenantId/api-keys', async (request, reply) => {
     const tenantId = (request.params as { tenantId: string }).tenantId;
     const principal = await authorize(request, tenantId, 'admin');
-    const body = request.body as { label?: string; role?: ApiKeyRole; expiresAt?: string };
+    const body = request.body as {
+      label?: string;
+      role?: ApiKeyRole;
+      expiresAt?: string;
+      rateLimitPerMinute?: number;
+    };
     if (
       !principal ||
       !body?.label ||
@@ -462,6 +470,7 @@ export function buildServer(dependencies: ServerDependencies) {
           body.label,
           body.role,
           body.expiresAt,
+          body.rateLimitPerMinute,
           principal.role,
         ),
       );

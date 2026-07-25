@@ -15,6 +15,7 @@ export interface TenantConfig {
 }
 export type ApiKeyRole = 'viewer' | 'analyst' | 'admin';
 export interface Principal {
+  keyId: string;
   tenantId: string;
   role: ApiKeyRole;
 }
@@ -51,6 +52,9 @@ export interface ApiKeyMetadata {
   createdAt: string;
   expiresAt?: string;
   revokedAt?: string;
+  lastUsedAt?: string;
+  rateLimitPerMinute?: number;
+  rotationDue: boolean;
 }
 export interface AuditRecord {
   id: string;
@@ -74,7 +78,7 @@ export interface WebhookEndpoint {
 }
 
 type ConfigRow = { tenant_id: string; version: string; rules: RiskRule[] };
-type ApiKeyRow = { key_hash: string; tenant_id: string; role: ApiKeyRole };
+type ApiKeyRow = { id: string; key_hash: string; tenant_id: string; role: ApiKeyRole };
 type ApiKeyMetadataRow = {
   id: string;
   label: string | null;
@@ -82,6 +86,8 @@ type ApiKeyMetadataRow = {
   created_at: string;
   expires_at: string | null;
   revoked_at: string | null;
+  last_used_at: string | null;
+  rate_limit_per_minute: number | null;
 };
 type RiskListEntryRow = {
   id: string;
@@ -135,7 +141,7 @@ export class PostgresConfigStore {
   async authenticate(apiKey: string): Promise<Principal | undefined> {
     const hash = hashApiKey(apiKey);
     const { rows } = await this.db.query<ApiKeyRow>(
-      'SELECT key_hash, tenant_id, role FROM api_keys WHERE key_hash = $1 AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > NOW())',
+      'SELECT id, key_hash, tenant_id, role FROM api_keys WHERE key_hash = $1 AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > NOW())',
       [hash],
     );
     const record = rows[0];
@@ -143,13 +149,13 @@ export class PostgresConfigStore {
     const expected = Buffer.from(record.key_hash, 'hex');
     const supplied = Buffer.from(hash, 'hex');
     return expected.length === supplied.length && timingSafeEqual(expected, supplied)
-      ? { tenantId: record.tenant_id, role: record.role }
+      ? { keyId: record.id, tenantId: record.tenant_id, role: record.role }
       : undefined;
   }
 
   async listApiKeys(tenantId: string): Promise<ApiKeyMetadata[]> {
     const { rows } = await this.db.query<ApiKeyMetadataRow>(
-      'SELECT id, label, role, created_at, expires_at, revoked_at FROM api_keys WHERE tenant_id = $1 ORDER BY created_at DESC',
+      'SELECT id, label, role, created_at, expires_at, revoked_at, last_used_at, rate_limit_per_minute FROM api_keys WHERE tenant_id = $1 ORDER BY created_at DESC',
       [tenantId],
     );
     return rows.map((row) => ({
@@ -159,6 +165,9 @@ export class PostgresConfigStore {
       createdAt: row.created_at,
       expiresAt: row.expires_at ?? undefined,
       revokedAt: row.revoked_at ?? undefined,
+      lastUsedAt: row.last_used_at ?? undefined,
+      rateLimitPerMinute: row.rate_limit_per_minute ?? undefined,
+      rotationDue: Date.now() - new Date(row.created_at).getTime() >= 90 * 24 * 60 * 60 * 1000,
     }));
   }
 
@@ -167,12 +176,13 @@ export class PostgresConfigStore {
     label: string,
     role: ApiKeyRole,
     expiresAt: string | undefined,
+    rateLimitPerMinute: number | undefined,
     actor: string,
   ): Promise<{ key: string; metadata: ApiKeyMetadata }> {
     const key = `rg_live_${randomBytes(24).toString('base64url')}`;
     const { rows } = await this.db.query<ApiKeyMetadataRow>(
-      'INSERT INTO api_keys (tenant_id, key_hash, role, label, expires_at) VALUES ($1, $2, $3, $4, $5) RETURNING id, label, role, created_at, expires_at, revoked_at',
-      [tenantId, hashApiKey(key), role, label, expiresAt ?? null],
+      'INSERT INTO api_keys (tenant_id, key_hash, role, label, expires_at, rate_limit_per_minute) VALUES ($1, $2, $3, $4, $5, $6) RETURNING id, label, role, created_at, expires_at, revoked_at, last_used_at, rate_limit_per_minute',
+      [tenantId, hashApiKey(key), role, label, expiresAt ?? null, rateLimitPerMinute ?? null],
     );
     const row = rows[0];
     if (!row) throw new Error('API key creation did not return metadata');
@@ -183,6 +193,9 @@ export class PostgresConfigStore {
       createdAt: row.created_at,
       expiresAt: row.expires_at ?? undefined,
       revokedAt: row.revoked_at ?? undefined,
+      lastUsedAt: row.last_used_at ?? undefined,
+      rateLimitPerMinute: row.rate_limit_per_minute ?? undefined,
+      rotationDue: false,
     };
     await this.audit(tenantId, actor, 'api_key_created', {
       id: metadata.id,
@@ -191,6 +204,13 @@ export class PostgresConfigStore {
       expiresAt,
     });
     return { key, metadata };
+  }
+
+  async markApiKeyUsed(id: string): Promise<void> {
+    await this.db.query(
+      "UPDATE api_keys SET last_used_at = NOW() WHERE id = $1 AND (last_used_at IS NULL OR last_used_at < NOW() - INTERVAL '1 hour')",
+      [id],
+    );
   }
 
   async revokeApiKey(tenantId: string, id: string, actor: string): Promise<boolean> {
