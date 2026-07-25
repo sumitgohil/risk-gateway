@@ -18,12 +18,17 @@ describe('ClickHouse writer', () => {
     const writer = createClickHouseWriter({
       url: 'http://clickhouse:8123',
       ipHashSecret: 'secret',
+      username: 'risk_gateway',
+      password: 'risk_gateway',
       fetch,
     });
     await writer.write(event, decision);
     const body = String(fetch.mock.calls[0]?.[1]?.body);
     expect(body).toContain(hashIp(event.ip, 'secret'));
     expect(body).not.toContain(event.ip);
+    expect(fetch.mock.calls[0]?.[1]?.headers).toMatchObject({
+      authorization: expect.stringMatching(/^Basic /),
+    });
   });
 
   it('surfaces ClickHouse failures for callers to isolate asynchronously', async () => {

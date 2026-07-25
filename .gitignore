@@ -27,6 +27,7 @@ clickhouse-data/
 
 # Logs and runtime state
 logs/
+reports/
 *.log
 *.pid
 *.seed

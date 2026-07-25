@@ -19,6 +19,8 @@ export interface DecisionEvent {
 export interface ClickHouseWriterOptions {
   url: string;
   ipHashSecret: string;
+  username?: string;
+  password?: string;
   fetch?: typeof globalThis.fetch;
 }
 
@@ -52,11 +54,15 @@ export function createClickHouseWriter(options: ClickHouseWriterOptions) {
   return {
     async write(event: RiskEvent, decision: RiskDecision): Promise<void> {
       const payload = createDecisionEvent(event, decision, options.ipHashSecret);
+      const headers: Record<string, string> = { 'content-type': 'application/json' };
+      if (options.username) {
+        headers.authorization = `Basic ${Buffer.from(`${options.username}:${options.password ?? ''}`).toString('base64')}`;
+      }
       const response = await fetcher(
         `${options.url}/?query=INSERT%20INTO%20risk_decisions%20FORMAT%20JSONEachRow`,
         {
           method: 'POST',
-          headers: { 'content-type': 'application/json' },
+          headers,
           body: `${JSON.stringify(payload)}\n`,
         },
       );
