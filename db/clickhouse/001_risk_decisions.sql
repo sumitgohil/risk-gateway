@@ -1,12 +1,12 @@
-CREATE TABLE IF NOT EXISTS risk_decisions (
+CREATE TABLE IF NOT EXISTS risk_decision_events (
   decisionId UUID,
   occurredAt DateTime64(3),
   tenantId String,
   eventType LowCardinality(String),
-  requestId String,
+  requestIdHash FixedString(64),
   ipHash FixedString(64),
-  accountId Nullable(String),
-  visitorId Nullable(String),
+  accountIdHash Nullable(FixedString(64)),
+  visitorIdHash Nullable(FixedString(64)),
   decision LowCardinality(String),
   riskScore UInt8,
   reasons Array(String),
@@ -16,5 +16,5 @@ CREATE TABLE IF NOT EXISTS risk_decisions (
   dependencyFailures Array(String)
 )
 ENGINE = MergeTree
-ORDER BY (tenantId, occurredAt, requestId)
-TTL toDateTime(occurredAt) + INTERVAL 30 DAY;
+ORDER BY (tenantId, occurredAt, requestIdHash)
+TTL toDateTime(occurredAt) + INTERVAL 90 DAY;
