@@ -2,12 +2,20 @@ import { createHmac } from 'node:crypto';
 import Fastify from 'fastify';
 import {
   createDegradedDecision,
+  createOverrideDecision,
   createRiskEngine,
   riskEventSchema,
   type FeatureStore,
   type RiskDecision,
 } from '@risk-gateway/core';
-import type { ApiKeyRole, PostgresConfigStore, Principal } from '@risk-gateway/config';
+import type {
+  ApiKeyRole,
+  PostgresConfigStore,
+  Principal,
+  RiskListKind,
+  RiskSubjectType,
+  TenantDecisionPolicy,
+} from '@risk-gateway/config';
 import type { RiskRule } from '@risk-gateway/core';
 import { RedisFeatureStoreError } from '@risk-gateway/redis';
 import { createMetrics } from './metrics.js';
@@ -27,10 +35,15 @@ export interface ServerDependencies {
     | 'createRuleVersion'
     | 'setShadowVersion'
     | 'activateRuleVersion'
+    | 'policy'
+    | 'setPolicy'
+    | 'addRiskListEntry'
+    | 'matchRiskList'
   >;
   featureStore: FeatureStore;
   analytics?: AnalyticsWriter;
   failurePolicy?: 'fail_open' | 'fail_closed';
+  identifierHash?: (value: string) => string;
 }
 
 export function buildServer(dependencies: ServerDependencies) {
@@ -71,17 +84,32 @@ export function buildServer(dependencies: ServerDependencies) {
       rules: config.rules,
       ruleVersion: config.ruleVersion,
     });
+    const hash = dependencies.identifierHash ?? ((value: string) => value);
+    const listMatch = await dependencies.configStore.matchRiskList(principal.tenantId, {
+      ip: hash(parsed.data.ip),
+      account: parsed.data.accountId && hash(parsed.data.accountId),
+      visitor: parsed.data.visitorId && hash(parsed.data.visitorId),
+      request: hash(parsed.data.requestId),
+    });
     let decision: RiskDecision;
-    try {
-      decision = await engine.evaluate(parsed.data);
-    } catch (error) {
-      if (!(error instanceof RedisFeatureStoreError)) throw error;
-      decision = createDegradedDecision(
-        dependencies.failurePolicy ?? 'fail_open',
-        'redis',
+    if (listMatch)
+      decision = createOverrideDecision(
+        listMatch === 'block' ? 'block' : 'allow',
+        `${listMatch}list_match`,
         config.ruleVersion,
       );
-    }
+    else
+      try {
+        decision = await engine.evaluate(parsed.data);
+      } catch (error) {
+        if (!(error instanceof RedisFeatureStoreError)) throw error;
+        const policy = await dependencies.configStore.policy(principal.tenantId);
+        decision = createDegradedDecision(
+          policy.redisFailurePolicy ?? dependencies.failurePolicy ?? 'fail_open',
+          'redis',
+          config.ruleVersion,
+        );
+      }
     metrics.record(decision);
     if (dependencies.analytics)
       void dependencies.analytics
@@ -143,6 +171,41 @@ export function buildServer(dependencies: ServerDependencies) {
       'rule_version_rolled_back',
     );
     return { version: params.version, state: 'active' };
+  });
+  app.get('/v1/tenants/:tenantId/decision-policy', async (request, reply) => {
+    const tenantId = (request.params as { tenantId: string }).tenantId;
+    if (!(await authorize(request, tenantId, 'viewer')))
+      return reply.code(403).send({ error: 'forbidden' });
+    return dependencies.configStore.policy(tenantId);
+  });
+  app.put('/v1/tenants/:tenantId/decision-policy', async (request, reply) => {
+    const tenantId = (request.params as { tenantId: string }).tenantId;
+    const principal = await authorize(request, tenantId, 'admin');
+    const policy = request.body as TenantDecisionPolicy;
+    if (!principal || !['fail_open', 'fail_closed'].includes(policy?.redisFailurePolicy))
+      return reply.code(403).send({ error: 'forbidden' });
+    await dependencies.configStore.setPolicy(tenantId, policy, principal.role);
+    return policy;
+  });
+  app.post('/v1/tenants/:tenantId/risk-lists/:kind', async (request, reply) => {
+    const params = request.params as { tenantId: string; kind: RiskListKind };
+    const principal = await authorize(request, params.tenantId, 'admin');
+    const body = request.body as { subjectType?: RiskSubjectType; value?: string };
+    if (
+      !principal ||
+      !['allow', 'block'].includes(params.kind) ||
+      !body?.subjectType ||
+      !body.value
+    )
+      return reply.code(403).send({ error: 'forbidden' });
+    await dependencies.configStore.addRiskListEntry(
+      params.tenantId,
+      params.kind,
+      body.subjectType,
+      (dependencies.identifierHash ?? ((value: string) => value))(body.value),
+      principal.role,
+    );
+    return reply.code(201).send({ kind: params.kind, subjectType: body.subjectType });
   });
   return app;
 }

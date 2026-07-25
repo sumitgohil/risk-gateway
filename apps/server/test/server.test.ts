@@ -13,6 +13,10 @@ const configStore = {
   createRuleVersion: async () => undefined,
   setShadowVersion: async () => undefined,
   activateRuleVersion: async () => undefined,
+  policy: async () => ({ redisFailurePolicy: 'fail_open' as const }),
+  setPolicy: async () => undefined,
+  addRiskListEntry: async () => undefined,
+  matchRiskList: async () => undefined,
 };
 const featureStore = { collect: async () => ({ 'ip.login_attempt.1m': 3 }) };
 
