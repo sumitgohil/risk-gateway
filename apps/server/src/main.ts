@@ -8,6 +8,7 @@ import { PostgresConfigStore } from '@risk-gateway/config';
 import { createRedisFeatureStore } from '@risk-gateway/redis';
 import { buildServer, hmacIdentifier } from './server.js';
 import { initializeTelemetry } from './telemetry.js';
+import { processWebhookDelivery } from './webhooks.js';
 
 await initializeTelemetry();
 
