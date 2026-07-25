@@ -17,6 +17,19 @@ interface EvaluationResult {
   evaluationMs?: number;
 }
 
+interface K6Summary {
+  checks?: string;
+  checkCount?: string;
+  requestFailures?: string;
+  requestCount?: string;
+  requestRate?: string;
+  duration?: {
+    average?: string;
+    p90?: string;
+    p95?: string;
+  };
+}
+
 async function request(path: string, method: string, body?: unknown) {
   return fetch(`http://localhost:3000${path}`, {
     method,
@@ -58,7 +71,27 @@ async function expectStatus(
   return { requestId: name, status: response.status, decision: 'control_plane_ok' };
 }
 
-async function writeReport(results: EvaluationResult[], k6Output: string) {
+function k6Summary(output: string): K6Summary {
+  const checks = output.match(/checks\.{2,}:\s+([^\s]+)\s+(\d+ out of \d+)/);
+  const failures = output.match(/http_req_failed\.{2,}:\s+([^\s]+)/);
+  const requests = output.match(/http_reqs\.{2,}:\s+(\d+)\s+([^\s]+)/);
+  const duration = output.match(
+    /http_req_duration\.{2,}:\s+avg=([^\s]+).*?p\(90\)=([^\s]+).*?p\(95\)=([^\s]+)/,
+  );
+
+  return {
+    checks: checks?.[1],
+    checkCount: checks?.[2],
+    requestFailures: failures?.[1],
+    requestCount: requests?.[1],
+    requestRate: requests?.[2],
+    duration: duration
+      ? { average: duration[1], p90: duration[2], p95: duration[3] }
+      : undefined,
+  };
+}
+
+async function writeReport(results: EvaluationResult[], rawK6Output: string) {
   const timestamp = new Date()
     .toISOString()
     .replaceAll(':', '-')
@@ -67,14 +100,15 @@ async function writeReport(results: EvaluationResult[], k6Output: string) {
   const outcome = results.every((result) => result.status >= 200 && result.status < 300)
     ? 'passed'
     : 'failed';
-  const report = { generatedAt: new Date().toISOString(), outcome, scenarios: results, k6Output };
+  const k6 = k6Summary(rawK6Output);
+  const report = { generatedAt: new Date().toISOString(), outcome, scenarios: results, k6 };
   const rows = results
     .map(
       (result) =>
         `| ${result.requestId} | ${result.status} | ${result.decision} | ${result.riskScore ?? '-'} | ${(result.reasons ?? []).join(', ') || '-'} | ${result.evaluationMs ?? '-'} |`,
     )
     .join('\n');
-  const markdown = `# Risk Gateway emulation report\n\n- Generated: ${report.generatedAt}\n- Outcome: **${outcome.toUpperCase()}**\n\n## Decision scenarios\n\n| Request | HTTP | Decision | Score | Reasons | Evaluation (ms) |\n| --- | ---: | --- | ---: | --- | ---: |\n${rows}\n\n## k6 output\n\n\`\`\`text\n${k6Output.trim()}\n\`\`\`\n`;
+  const markdown = `# Risk Gateway emulation report\n\n- Generated: ${report.generatedAt}\n- Outcome: **${outcome.toUpperCase()}**\n\n## Decision scenarios\n\n| Request | HTTP | Decision | Score | Reasons | Evaluation (ms) |\n| --- | ---: | --- | ---: | --- | ---: |\n${rows}\n\n## k6 smoke test\n\n| Checks | Requests | Rate | Failed requests | Average latency | p90 latency | p95 latency |\n| --- | ---: | ---: | ---: | ---: | ---: | ---: |\n| ${k6.checks ?? '-'} (${k6.checkCount ?? '-'}) | ${k6.requestCount ?? '-'} | ${k6.requestRate ?? '-'} | ${k6.requestFailures ?? '-'} | ${k6.duration?.average ?? '-'} | ${k6.duration?.p90 ?? '-'} | ${k6.duration?.p95 ?? '-'} |\n`;
   await mkdir(directory, { recursive: true });
   await Promise.all([
     writeFile(
