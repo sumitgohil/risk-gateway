@@ -1,6 +1,6 @@
 import { createClient } from 'redis';
 import { Pool } from 'pg';
-import { createClickHouseWriter } from '@risk-gateway/clickhouse';
+import { createClickHouseInvestigationStore, createClickHouseWriter } from '@risk-gateway/clickhouse';
 import { PostgresConfigStore } from '@risk-gateway/config';
 import { createRedisFeatureStore } from '@risk-gateway/redis';
 import { buildServer, hmacIdentifier } from './server.js';
@@ -17,6 +17,12 @@ const app = buildServer({
     tokenBucket: { capacity: 30, refillPerSecond: 2 },
   }),
   analytics: createClickHouseWriter({
+    url: process.env.CLICKHOUSE_URL ?? 'http://localhost:8123',
+    ipHashSecret: secret,
+    username: process.env.CLICKHOUSE_USER,
+    password: process.env.CLICKHOUSE_PASSWORD,
+  }),
+  investigations: createClickHouseInvestigationStore({
     url: process.env.CLICKHOUSE_URL ?? 'http://localhost:8123',
     ipHashSecret: secret,
     username: process.env.CLICKHOUSE_USER,

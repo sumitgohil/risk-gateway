@@ -18,6 +18,7 @@ import type {
   TenantDecisionPolicy,
 } from '@risk-gateway/config';
 import type { RiskRule } from '@risk-gateway/core';
+import type { InvestigationStore } from '@risk-gateway/clickhouse';
 import { RedisFeatureStoreError } from '@risk-gateway/redis';
 import { createMetrics } from './metrics.js';
 
@@ -45,6 +46,7 @@ export interface ServerDependencies {
   >;
   featureStore: FeatureStore;
   analytics?: AnalyticsWriter;
+  investigations?: InvestigationStore;
   failurePolicy?: 'fail_open' | 'fail_closed';
   identifierHash?: (value: string) => string;
 }
@@ -119,6 +121,50 @@ export function buildServer(dependencies: ServerDependencies) {
         .write(parsed.data, decision)
         .catch((error: unknown) => request.log.warn({ error }, 'analytics_write_failed'));
     return reply.send(decision);
+  });
+  app.get('/v1/tenants/:tenantId/decisions', async (request, reply) => {
+    const tenantId = (request.params as { tenantId: string }).tenantId;
+    if (!(await authorize(request, tenantId, 'viewer')))
+      return reply.code(403).send({ error: 'forbidden' });
+    if (!dependencies.investigations) return reply.code(503).send({ error: 'analytics_unavailable' });
+    const query = request.query as Record<string, string | undefined>;
+    const limit = Math.min(Math.max(Number(query.limit ?? 50), 1), 100);
+    const hash = dependencies.identifierHash ?? ((value: string) => value);
+    return dependencies.investigations.search({
+      tenantId, limit, cursor: query.cursor, from: query.from, to: query.to,
+      decision: query.decision, ruleVersion: query.ruleVersion,
+      degraded: query.degraded === undefined ? undefined : query.degraded === 'true',
+      identifierHashes: {
+        ipHash: query.ip && hash(query.ip), accountIdHash: query.accountId && hash(query.accountId),
+        visitorIdHash: query.visitorId && hash(query.visitorId), requestIdHash: query.requestId && hash(query.requestId),
+      },
+    });
+  });
+  app.get('/v1/tenants/:tenantId/analytics/summary', async (request, reply) => {
+    const tenantId = (request.params as { tenantId: string }).tenantId;
+    if (!(await authorize(request, tenantId, 'viewer')))
+      return reply.code(403).send({ error: 'forbidden' });
+    if (!dependencies.investigations) return reply.code(503).send({ error: 'analytics_unavailable' });
+    const query = request.query as { from?: string; to?: string; bucket?: 'hour' | 'day' };
+    if (query.bucket && !['hour', 'day'].includes(query.bucket))
+      return reply.code(400).send({ error: 'invalid_bucket' });
+    return dependencies.investigations.summary({ tenantId, from: query.from, to: query.to, bucket: query.bucket ?? 'day' });
+  });
+  app.get('/v1/tenants/:tenantId/review-queue', async (request, reply) => {
+    const tenantId = (request.params as { tenantId: string }).tenantId;
+    if (!(await authorize(request, tenantId, 'viewer')))
+      return reply.code(403).send({ error: 'forbidden' });
+    if (!dependencies.investigations) return reply.code(503).send({ error: 'analytics_unavailable' });
+    const query = request.query as { minRiskScore?: string; limit?: string };
+    const minimum = Number(query.minRiskScore ?? 50);
+    const [events, reviews] = await Promise.all([
+      dependencies.investigations.search({ tenantId, limit: Math.min(Number(query.limit ?? 50), 100) }),
+      dependencies.configStore.listReviews(tenantId),
+    ]);
+    const reviewed = new Set(reviews.map((review) => review.decisionId));
+    return events.items.filter((event) =>
+      !reviewed.has(event.decisionId) && ['challenge', 'block'].includes(event.decision) && event.riskScore >= minimum,
+    );
   });
   app.get('/v1/tenants/:tenantId/rule-versions', async (request, reply) => {
     const tenantId = (request.params as { tenantId: string }).tenantId;
