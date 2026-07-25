@@ -64,7 +64,7 @@ async function writeReport(results: EvaluationResult[], k6Output: string) {
     .replaceAll(':', '-')
     .replace(/\.\d{3}Z$/, 'Z');
   const directory = resolve('reports');
-  const outcome = results.every((result) => result.status === 200 || result.status === 403)
+  const outcome = results.every((result) => result.status >= 200 && result.status < 300)
     ? 'passed'
     : 'failed';
   const report = { generatedAt: new Date().toISOString(), outcome, scenarios: results, k6Output };
@@ -157,7 +157,7 @@ async function main() {
       outcome: 'success',
     });
     if (blocklisted.decision !== 'block') throw new Error('expected blocklist decision');
-    results.push(blocklisted, ...control);
+    results.push(blocklisted);
     control.push(
       await expectStatus(
         'review_create',
@@ -170,6 +170,7 @@ async function main() {
     control.push(
       await expectStatus('review_list', '/v1/tenants/acme/reviews', 'GET', undefined, 200),
     );
+    results.push(...control);
     const { stdout } = await compose('--profile', 'load', 'run', '--rm', 'k6');
     await writeReport(results, stdout);
     console.log('Emulation passed: allow, velocity block, replay block, and k6 smoke test.');
