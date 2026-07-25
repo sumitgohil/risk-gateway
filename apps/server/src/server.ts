@@ -43,6 +43,12 @@ export interface ServerDependencies {
     | 'matchRiskList'
     | 'addReview'
     | 'listReviews'
+    | 'listAuditRecords'
+    | 'listRiskListEntries'
+    | 'removeRiskListEntry'
+    | 'listApiKeys'
+    | 'createApiKey'
+    | 'revokeApiKey'
   >;
   featureStore: FeatureStore;
   analytics?: AnalyticsWriter;
@@ -172,6 +178,13 @@ export function buildServer(dependencies: ServerDependencies) {
       return reply.code(403).send({ error: 'forbidden' });
     return dependencies.configStore.listRuleVersions(tenantId);
   });
+  app.get('/v1/tenants/:tenantId/audit-records', async (request, reply) => {
+    const tenantId = (request.params as { tenantId: string }).tenantId;
+    if (!(await authorize(request, tenantId, 'viewer')))
+      return reply.code(403).send({ error: 'forbidden' });
+    const query = request.query as { limit?: string; before?: string };
+    return dependencies.configStore.listAuditRecords(tenantId, Math.min(Number(query.limit ?? 50), 100), query.before);
+  });
   app.post('/v1/tenants/:tenantId/rule-versions', async (request, reply) => {
     const tenantId = (request.params as { tenantId: string }).tenantId;
     const principal = await authorize(request, tenantId, 'analyst');
@@ -255,6 +268,44 @@ export function buildServer(dependencies: ServerDependencies) {
       principal.role,
     );
     return reply.code(201).send({ kind: params.kind, subjectType: body.subjectType });
+  });
+  app.get('/v1/tenants/:tenantId/risk-lists', async (request, reply) => {
+    const tenantId = (request.params as { tenantId: string }).tenantId;
+    if (!(await authorize(request, tenantId, 'viewer')))
+      return reply.code(403).send({ error: 'forbidden' });
+    const kind = (request.query as { kind?: RiskListKind }).kind;
+    if (kind && !['allow', 'block'].includes(kind)) return reply.code(400).send({ error: 'invalid_kind' });
+    return dependencies.configStore.listRiskListEntries(tenantId, kind);
+  });
+  app.delete('/v1/tenants/:tenantId/risk-lists/:id', async (request, reply) => {
+    const params = request.params as { tenantId: string; id: string };
+    const principal = await authorize(request, params.tenantId, 'admin');
+    if (!principal) return reply.code(403).send({ error: 'forbidden' });
+    if (!(await dependencies.configStore.removeRiskListEntry(params.tenantId, params.id, principal.role)))
+      return reply.code(404).send({ error: 'risk_list_entry_not_found' });
+    return reply.code(204).send();
+  });
+  app.get('/v1/tenants/:tenantId/api-keys', async (request, reply) => {
+    const tenantId = (request.params as { tenantId: string }).tenantId;
+    if (!(await authorize(request, tenantId, 'admin')))
+      return reply.code(403).send({ error: 'forbidden' });
+    return dependencies.configStore.listApiKeys(tenantId);
+  });
+  app.post('/v1/tenants/:tenantId/api-keys', async (request, reply) => {
+    const tenantId = (request.params as { tenantId: string }).tenantId;
+    const principal = await authorize(request, tenantId, 'admin');
+    const body = request.body as { label?: string; role?: ApiKeyRole; expiresAt?: string };
+    if (!principal || !body?.label || !body.role || !['viewer', 'analyst', 'admin'].includes(body.role))
+      return reply.code(400).send({ error: 'invalid_api_key' });
+    return reply.code(201).send(await dependencies.configStore.createApiKey(tenantId, body.label, body.role, body.expiresAt, principal.role));
+  });
+  app.delete('/v1/tenants/:tenantId/api-keys/:id', async (request, reply) => {
+    const params = request.params as { tenantId: string; id: string };
+    const principal = await authorize(request, params.tenantId, 'admin');
+    if (!principal) return reply.code(403).send({ error: 'forbidden' });
+    if (!(await dependencies.configStore.revokeApiKey(params.tenantId, params.id, principal.role)))
+      return reply.code(404).send({ error: 'api_key_not_found' });
+    return reply.code(204).send();
   });
   app.get('/v1/tenants/:tenantId/reviews', async (request, reply) => {
     const tenantId = (request.params as { tenantId: string }).tenantId;

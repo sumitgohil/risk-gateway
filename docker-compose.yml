@@ -18,6 +18,7 @@ services:
       - ./db/migrations/003_control_plane.sql:/docker-entrypoint-initdb.d/003_control_plane.sql:ro
       - ./db/migrations/004_tenant_risk_controls.sql:/docker-entrypoint-initdb.d/004_tenant_risk_controls.sql:ro
       - ./db/migrations/005_decision_reviews.sql:/docker-entrypoint-initdb.d/005_decision_reviews.sql:ro
+      - ./db/migrations/006_key_lifecycle.sql:/docker-entrypoint-initdb.d/006_key_lifecycle.sql:ro
       - ./db/seeds/001_demo.sql:/docker-entrypoint-initdb.d/002_demo.sql:ro
     healthcheck:
       test: ['CMD-SHELL', 'pg_isready -U risk_gateway -d risk_gateway']
