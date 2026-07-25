@@ -78,6 +78,6 @@ Raw IP addresses are used only while evaluating live traffic. Redis and ClickHou
 
 ## Development
 
-Run `pnpm format:check`, `pnpm lint`, `pnpm typecheck`, `pnpm test`, and `pnpm pack:check` before a release. See [CONTRIBUTING.md](CONTRIBUTING.md) and [the npm release guide](docs/NPM_RELEASE.md).
+Run `pnpm format:check`, `pnpm lint`, `pnpm typecheck`, `pnpm test`, and `pnpm pack:check` before a release. See [CONTRIBUTING.md](CONTRIBUTING.md) for contribution expectations.
 
 Licensed under [Apache-2.0](LICENSE).
