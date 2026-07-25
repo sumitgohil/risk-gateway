@@ -1,6 +1,6 @@
 {
   "name": "risk-gateway",
-  "version": "0.1.0",
+  "version": "0.3.0",
   "private": true,
   "description": "Explainable, Redis-backed API abuse and risk decisions.",
   "packageManager": "pnpm@9.15.0",
