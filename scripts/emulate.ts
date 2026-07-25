@@ -9,6 +9,7 @@ const compose = async (...args: string[]) =>
 
 interface EvaluationResult {
   requestId: string;
+  decisionId?: string;
   status: number;
   decision: string;
   riskScore?: number;
@@ -16,21 +17,42 @@ interface EvaluationResult {
   evaluationMs?: number;
 }
 
-async function evaluate(requestId: string): Promise<EvaluationResult> {
-  const response = await fetch('http://localhost:3000/v1/risk/evaluate', {
-    method: 'POST',
+async function request(path: string, method: string, body?: unknown) {
+  return fetch(`http://localhost:3000${path}`, {
+    method,
     headers: { 'content-type': 'application/json', 'x-api-key': 'demo-api-key' },
-    body: JSON.stringify({
-      tenantId: 'acme',
-      eventType: 'login_attempt',
-      requestId,
-      ip: '203.0.113.10',
-      accountId: `account-${requestId}`,
-      outcome: 'failure',
-    }),
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+}
+
+async function evaluate(
+  requestId: string,
+  overrides: Record<string, unknown> = {},
+): Promise<EvaluationResult> {
+  const response = await request('/v1/risk/evaluate', 'POST', {
+    tenantId: 'acme',
+    eventType: 'login_attempt',
+    requestId,
+    ip: '203.0.113.10',
+    accountId: `account-${requestId}`,
+    outcome: 'failure',
+    ...overrides,
   });
   const body = (await response.json()) as Omit<EvaluationResult, 'requestId' | 'status'>;
   return { requestId, status: response.status, ...body };
+}
+
+async function expectStatus(
+  name: string,
+  path: string,
+  method: string,
+  body: unknown,
+  expected: number,
+): Promise<EvaluationResult> {
+  const response = await request(path, method, body);
+  if (response.status !== expected)
+    throw new Error(`${name} expected HTTP ${expected}, received ${response.status}`);
+  return { requestId: name, status: response.status, decision: 'control_plane_ok' };
 }
 
 async function writeReport(results: EvaluationResult[], k6Output: string) {
@@ -77,6 +99,74 @@ async function main() {
     results.push(replay);
     if (replay.status !== 200 || replay.decision !== 'block')
       throw new Error('expected replay to block');
+    const control: EvaluationResult[] = [];
+    control.push(
+      await expectStatus(
+        'rule_draft',
+        '/v1/tenants/acme/rule-versions',
+        'POST',
+        {
+          version: 'v2',
+          rules: [{ id: 'v2-safe', when: 'ip.login_attempt.1m > 1000', score: 10 }],
+        },
+        201,
+      ),
+    );
+    control.push(
+      await expectStatus(
+        'rule_shadow',
+        '/v1/tenants/acme/rule-versions/v2/shadow',
+        'POST',
+        undefined,
+        200,
+      ),
+    );
+    control.push(
+      await expectStatus(
+        'rule_activate',
+        '/v1/tenants/acme/rule-versions/v2/activate',
+        'POST',
+        undefined,
+        200,
+      ),
+    );
+    control.push(
+      await expectStatus(
+        'rule_rollback',
+        '/v1/tenants/acme/rule-versions/seed-v1/rollback',
+        'POST',
+        undefined,
+        200,
+      ),
+    );
+    control.push(
+      await expectStatus(
+        'blocklist_add',
+        '/v1/tenants/acme/risk-lists/block',
+        'POST',
+        { subjectType: 'account', value: 'blocked-account' },
+        201,
+      ),
+    );
+    const blocklisted = await evaluate('blocklist', {
+      accountId: 'blocked-account',
+      ip: '198.51.100.1',
+      outcome: 'success',
+    });
+    if (blocklisted.decision !== 'block') throw new Error('expected blocklist decision');
+    results.push(blocklisted, ...control);
+    control.push(
+      await expectStatus(
+        'review_create',
+        `/v1/tenants/acme/decisions/${first.decisionId}/reviews`,
+        'POST',
+        { outcome: 'inconclusive', note: 'emulation' },
+        201,
+      ),
+    );
+    control.push(
+      await expectStatus('review_list', '/v1/tenants/acme/reviews', 'GET', undefined, 200),
+    );
     const { stdout } = await compose('--profile', 'load', 'run', '--rm', 'k6');
     await writeReport(results, stdout);
     console.log('Emulation passed: allow, velocity block, replay block, and k6 smoke test.');
