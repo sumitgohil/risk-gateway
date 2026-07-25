@@ -53,4 +53,44 @@ describe('createRiskEngine', () => {
     await expect(engine.evaluate({ ...event, ip: 'not-an-ip' })).rejects.toThrow();
     await expect(engine.evaluate({ ...event, ignored: true })).rejects.toThrow();
   });
+
+  it('evaluates compound, list, string, and custom payload expressions', async () => {
+    const engine = createRiskEngine({
+      featureStore: {
+        collect: async () => ({
+          'ip.loginAttempts.1m': 12,
+          userAgent: 'curl/8.0',
+          country: 'RU',
+        }),
+      },
+      rules: [
+        {
+          id: 'compound',
+          when: "(ip.loginAttempts.1m > 10 AND userAgent CONTAINS 'curl') OR country IN ('RU', 'CN')",
+          score: 85,
+        },
+        {
+          id: 'payload-comparison',
+          when: 'payload.transaction.amount >= 1000 AND payload.cardCountry != payload.ipCountry',
+          score: 10,
+        },
+        { id: 'not-sandbox', when: "NOT payload.environment == 'sandbox'", score: 5 },
+      ],
+    });
+    const decision = await engine.evaluate({
+      ...event,
+      payload: {
+        transaction: { amount: 1500 },
+        cardCountry: 'RU',
+        ipCountry: 'US',
+        environment: 'production',
+      },
+    });
+    expect(decision.decision).toBe('block');
+    expect(decision.matchedRules.map((rule) => rule.ruleId)).toEqual([
+      'compound',
+      'payload-comparison',
+      'not-sandbox',
+    ]);
+  });
 });
