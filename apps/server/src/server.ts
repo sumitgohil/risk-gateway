@@ -89,6 +89,12 @@ export interface ServerDependencies {
   failurePolicy?: 'fail_open' | 'fail_closed';
   identifierHash?: (value: string) => string;
   rateLimiter?: ApiKeyRateLimiter;
+  rateLimits?: Partial<{
+    evaluationTenantPerMinute: number;
+    analyticsPerMinute: number;
+    managementPerMinute: number;
+    keyCreationPerMinute: number;
+  }>;
   deliveries?: {
     enqueue(
       tenantId: string,
@@ -119,6 +125,12 @@ export function buildServer(dependencies: ServerDependencies) {
   });
   void app.register(helmet, { contentSecurityPolicy: false });
   const metrics = createMetrics();
+  const rateLimits = {
+    evaluationTenantPerMinute: dependencies.rateLimits?.evaluationTenantPerMinute ?? 6_000,
+    analyticsPerMinute: dependencies.rateLimits?.analyticsPerMinute ?? 120,
+    managementPerMinute: dependencies.rateLimits?.managementPerMinute ?? 60,
+    keyCreationPerMinute: dependencies.rateLimits?.keyCreationPerMinute ?? 10,
+  };
   const invalid = (reply: { code(status: number): { send(value: unknown): unknown } }) =>
     reply.code(400).send({ error: 'invalid_request' });
   app.addHook('onResponse', async (request, reply) => {
@@ -131,15 +143,69 @@ export function buildServer(dependencies: ServerDependencies) {
     reply.header('content-type', metrics.registry.contentType);
     return metrics.registry.metrics();
   });
+  class RateLimitError extends Error {
+    constructor(
+      readonly retryAfterSeconds: number,
+      readonly dependencyUnavailable = false,
+    ) {
+      super(dependencyUnavailable ? 'rate_limit_dependency_unavailable' : 'rate_limited');
+    }
+  }
+  app.setErrorHandler((error, _request, reply) => {
+    if (error instanceof RateLimitError)
+      return reply
+        .header('retry-after', String(error.retryAfterSeconds))
+        .code(error.dependencyUnavailable ? 503 : 429)
+        .send({ error: error.message });
+    return reply.code(500).send({ error: 'internal_error' });
+  });
+  const enforceRateLimit = async (
+    principal: Principal,
+    scope: 'evaluation' | 'analytics' | 'management' | 'key_creation',
+  ) => {
+    if (!dependencies.rateLimiter) return;
+    const tenantLimit =
+      scope === 'evaluation'
+        ? rateLimits.evaluationTenantPerMinute
+        : scope === 'analytics'
+          ? rateLimits.analyticsPerMinute
+          : scope === 'key_creation'
+            ? rateLimits.keyCreationPerMinute
+            : rateLimits.managementPerMinute;
+    try {
+      const tenant = await dependencies.rateLimiter.consume(
+        principal.tenantId,
+        'tenant',
+        tenantLimit,
+        scope,
+      );
+      if (!tenant.allowed) throw new RateLimitError(tenant.retryAfterSeconds);
+      if (scope === 'evaluation' && principal.rateLimitPerMinute) {
+        const key = await dependencies.rateLimiter.consume(
+          principal.tenantId,
+          principal.keyId,
+          principal.rateLimitPerMinute,
+          scope,
+        );
+        if (!key.allowed) throw new RateLimitError(key.retryAfterSeconds);
+      }
+    } catch (error) {
+      if (error instanceof RateLimitError) throw error;
+      if (scope === 'evaluation') return;
+      throw new RateLimitError(1, true);
+    }
+  };
   const authorize = async (
     request: { headers: { [key: string]: string | string[] | undefined } },
     tenantId: string,
     required: ApiKeyRole,
+    scope: 'analytics' | 'management' | 'key_creation' = 'management',
   ): Promise<Principal | undefined> => {
     const apiKey = request.headers['x-api-key'];
     if (typeof apiKey !== 'string') return undefined;
     const principal = await dependencies.configStore.authenticate(apiKey);
     if (!principal || principal.tenantId !== tenantId) return undefined;
+    await enforceRateLimit(principal, scope);
     void dependencies.configStore.markApiKeyUsed(principal.keyId);
     const ranks: Record<ApiKeyRole, number> = { viewer: 1, analyst: 2, admin: 3 };
     return ranks[principal.role] >= ranks[required] ? principal : undefined;
@@ -150,18 +216,7 @@ export function buildServer(dependencies: ServerDependencies) {
     const principal = await dependencies.configStore.authenticate(apiKey);
     if (!principal) return reply.code(401).send({ error: 'invalid_api_key' });
     void dependencies.configStore.markApiKeyUsed(principal.keyId);
-    if (principal.rateLimitPerMinute && dependencies.rateLimiter) {
-      const limit = await dependencies.rateLimiter.consume(
-        principal.tenantId,
-        principal.keyId,
-        principal.rateLimitPerMinute,
-      );
-      if (!limit.allowed)
-        return reply
-          .header('retry-after', String(limit.retryAfterSeconds))
-          .code(429)
-          .send({ error: 'rate_limited' });
-    }
+    await enforceRateLimit(principal, 'evaluation');
     const parsed = riskEventSchema.safeParse(request.body);
     if (!parsed.success)
       return reply.code(400).send({ error: 'invalid_event', details: parsed.error.flatten() });
@@ -241,7 +296,7 @@ export function buildServer(dependencies: ServerDependencies) {
     const query = parseInput(decisionSearchSchema, request.query);
     if ('error' in params || 'error' in query) return invalid(reply);
     const tenantId = params.value.tenantId;
-    if (!(await authorize(request, tenantId, 'viewer')))
+    if (!(await authorize(request, tenantId, 'viewer', 'analytics')))
       return reply.code(403).send({ error: 'forbidden' });
     if (!dependencies.investigations)
       return reply.code(503).send({ error: 'analytics_unavailable' });
@@ -268,7 +323,7 @@ export function buildServer(dependencies: ServerDependencies) {
     const query = parseInput(summaryQuerySchema, request.query);
     if ('error' in params || 'error' in query) return invalid(reply);
     const tenantId = params.value.tenantId;
-    if (!(await authorize(request, tenantId, 'viewer')))
+    if (!(await authorize(request, tenantId, 'viewer', 'analytics')))
       return reply.code(403).send({ error: 'forbidden' });
     if (!dependencies.investigations)
       return reply.code(503).send({ error: 'analytics_unavailable' });
@@ -284,7 +339,7 @@ export function buildServer(dependencies: ServerDependencies) {
     const query = parseInput(reviewQueueQuerySchema, request.query);
     if ('error' in params || 'error' in query) return invalid(reply);
     const tenantId = params.value.tenantId;
-    if (!(await authorize(request, tenantId, 'viewer')))
+    if (!(await authorize(request, tenantId, 'viewer', 'analytics')))
       return reply.code(403).send({ error: 'forbidden' });
     if (!dependencies.investigations)
       return reply.code(503).send({ error: 'analytics_unavailable' });
@@ -534,7 +589,7 @@ export function buildServer(dependencies: ServerDependencies) {
     const body = parseInput(apiKeyBodySchema, request.body);
     if ('error' in params || 'error' in body) return invalid(reply);
     const tenantId = params.value.tenantId;
-    const principal = await authorize(request, tenantId, 'admin');
+    const principal = await authorize(request, tenantId, 'admin', 'key_creation');
     if (!principal) return reply.code(403).send({ error: 'forbidden' });
     return reply
       .code(201)
