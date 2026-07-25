@@ -85,9 +85,7 @@ function k6Summary(output: string): K6Summary {
     requestFailures: failures?.[1],
     requestCount: requests?.[1],
     requestRate: requests?.[2],
-    duration: duration
-      ? { average: duration[1], p90: duration[2], p95: duration[3] }
-      : undefined,
+    duration: duration ? { average: duration[1], p90: duration[2], p95: duration[3] } : undefined,
   };
 }
 

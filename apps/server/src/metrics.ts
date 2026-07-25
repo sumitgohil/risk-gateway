@@ -22,9 +22,23 @@ export function createMetrics() {
     buckets: [1, 2, 5, 10, 25, 50, 100],
     registers: [registry],
   });
-  const ruleMatches = new Counter({ name: 'risk_gateway_rule_matches_total', help: 'Matched risk rules', labelNames: ['rule_id'] as const, registers: [registry] });
-  const management = new Counter({ name: 'risk_gateway_management_requests_total', help: 'Management endpoint outcomes', labelNames: ['route', 'status'] as const, registers: [registry] });
-  const circuit = new Gauge({ name: 'risk_gateway_redis_circuit_open', help: 'Redis circuit state inferred from degraded decisions', registers: [registry] });
+  const ruleMatches = new Counter({
+    name: 'risk_gateway_rule_matches_total',
+    help: 'Matched risk rules',
+    labelNames: ['rule_id'] as const,
+    registers: [registry],
+  });
+  const management = new Counter({
+    name: 'risk_gateway_management_requests_total',
+    help: 'Management endpoint outcomes',
+    labelNames: ['route', 'status'] as const,
+    registers: [registry],
+  });
+  const circuit = new Gauge({
+    name: 'risk_gateway_redis_circuit_open',
+    help: 'Redis circuit state inferred from degraded decisions',
+    registers: [registry],
+  });
   return {
     registry,
     record(decision: RiskDecision) {
@@ -34,6 +48,8 @@ export function createMetrics() {
       for (const dependency of decision.dependencyFailures ?? []) failures.inc({ dependency });
       if (decision.dependencyFailures?.includes('redis')) circuit.set(1);
     },
-    recordManagement(route: string, status: number) { management.inc({ route, status: String(status) }); },
+    recordManagement(route: string, status: number) {
+      management.inc({ route, status: String(status) });
+    },
   };
 }

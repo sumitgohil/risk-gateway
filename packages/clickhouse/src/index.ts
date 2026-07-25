@@ -67,7 +67,7 @@ export function createClickHouseWriter(options: ClickHouseWriterOptions) {
         headers.authorization = `Basic ${Buffer.from(`${options.username}:${options.password ?? ''}`).toString('base64')}`;
       }
       const response = await fetcher(
-          `${options.url}/?query=INSERT%20INTO%20risk_decision_events%20FORMAT%20JSONEachRow`,
+        `${options.url}/?query=INSERT%20INTO%20risk_decision_events%20FORMAT%20JSONEachRow`,
         {
           method: 'POST',
           headers,
@@ -86,23 +86,33 @@ export interface DecisionSearch {
   decision?: string;
   ruleVersion?: string;
   degraded?: boolean;
-  identifierHashes?: Partial<Record<'ipHash' | 'accountIdHash' | 'visitorIdHash' | 'requestIdHash', string>>;
+  identifierHashes?: Partial<
+    Record<'ipHash' | 'accountIdHash' | 'visitorIdHash' | 'requestIdHash', string>
+  >;
   limit: number;
   cursor?: string;
 }
 
 export interface InvestigationStore {
   search(input: DecisionSearch): Promise<{ items: DecisionEvent[]; nextCursor?: string }>;
-  summary(input: Pick<DecisionSearch, 'tenantId' | 'from' | 'to'> & { bucket: 'hour' | 'day' }): Promise<unknown[]>;
+  summary(
+    input: Pick<DecisionSearch, 'tenantId' | 'from' | 'to'> & { bucket: 'hour' | 'day' },
+  ): Promise<unknown[]>;
 }
 
-export function createClickHouseInvestigationStore(options: ClickHouseWriterOptions): InvestigationStore {
+export function createClickHouseInvestigationStore(
+  options: ClickHouseWriterOptions,
+): InvestigationStore {
   const fetcher = options.fetch ?? globalThis.fetch;
   const headers: Record<string, string> = { 'content-type': 'text/plain' };
   if (options.username)
     headers.authorization = `Basic ${Buffer.from(`${options.username}:${options.password ?? ''}`).toString('base64')}`;
   const query = async <T>(sql: string): Promise<T[]> => {
-    const response = await fetcher(`${options.url}/?default_format=JSON`, { method: 'POST', headers, body: sql });
+    const response = await fetcher(`${options.url}/?default_format=JSON`, {
+      method: 'POST',
+      headers,
+      body: sql,
+    });
     if (!response.ok) throw new Error(`ClickHouse query failed with ${response.status}`);
     return ((await response.json()) as { data?: T[] }).data ?? [];
   };
@@ -112,22 +122,35 @@ export function createClickHouseInvestigationStore(options: ClickHouseWriterOpti
       if (input.from) clauses.push(`occurredAt >= parseDateTime64BestEffort('${input.from}')`);
       if (input.to) clauses.push(`occurredAt <= parseDateTime64BestEffort('${input.to}')`);
       if (input.decision) clauses.push(`decision = '${input.decision.replaceAll("'", "\\'")}'`);
-      if (input.ruleVersion) clauses.push(`ruleVersion = '${input.ruleVersion.replaceAll("'", "\\'")}'`);
+      if (input.ruleVersion)
+        clauses.push(`ruleVersion = '${input.ruleVersion.replaceAll("'", "\\'")}'`);
       if (input.degraded !== undefined) clauses.push(`degraded = ${input.degraded ? 1 : 0}`);
       for (const [field, value] of Object.entries(input.identifierHashes ?? {}))
         if (value) clauses.push(`${field} = '${value}'`);
-      if (input.cursor) clauses.push(`(occurredAt, decisionId) < (parseDateTime64BestEffort('${input.cursor.split('|')[0]}'), toUUID('${input.cursor.split('|')[1]}'))`);
-      const rows = await query<DecisionEvent>(`SELECT * FROM risk_decision_events WHERE ${clauses.join(' AND ')} ORDER BY occurredAt DESC, decisionId DESC LIMIT ${input.limit + 1}`);
+      if (input.cursor)
+        clauses.push(
+          `(occurredAt, decisionId) < (parseDateTime64BestEffort('${input.cursor.split('|')[0]}'), toUUID('${input.cursor.split('|')[1]}'))`,
+        );
+      const rows = await query<DecisionEvent>(
+        `SELECT * FROM risk_decision_events WHERE ${clauses.join(' AND ')} ORDER BY occurredAt DESC, decisionId DESC LIMIT ${input.limit + 1}`,
+      );
       const items = rows.slice(0, input.limit);
       const last = items.at(-1);
-      return { items, nextCursor: rows.length > input.limit && last ? `${last.occurredAt}|${last.decisionId}` : undefined };
+      return {
+        items,
+        nextCursor:
+          rows.length > input.limit && last ? `${last.occurredAt}|${last.decisionId}` : undefined,
+      };
     },
     async summary(input) {
-      const bucket = input.bucket === 'hour' ? 'toStartOfHour(occurredAt)' : 'toStartOfDay(occurredAt)';
+      const bucket =
+        input.bucket === 'hour' ? 'toStartOfHour(occurredAt)' : 'toStartOfDay(occurredAt)';
       const clauses = [`tenantId = '${input.tenantId.replaceAll("'", "\\'")}'`];
       if (input.from) clauses.push(`occurredAt >= parseDateTime64BestEffort('${input.from}')`);
       if (input.to) clauses.push(`occurredAt <= parseDateTime64BestEffort('${input.to}')`);
-      return query(`SELECT ${bucket} AS bucket, decision, degraded, count() AS count FROM risk_decision_events WHERE ${clauses.join(' AND ')} GROUP BY bucket, decision, degraded ORDER BY bucket DESC`);
+      return query(
+        `SELECT ${bucket} AS bucket, decision, degraded, count() AS count FROM risk_decision_events WHERE ${clauses.join(' AND ')} GROUP BY bucket, decision, degraded ORDER BY bucket DESC`,
+      );
     },
   };
 }
