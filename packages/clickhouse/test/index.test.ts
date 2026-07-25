@@ -1,0 +1,38 @@
+import { describe, expect, it, vi } from 'vitest';
+import { createClickHouseWriter, createDecisionEvent, hashIp } from '../src/index.js';
+
+const event = { tenantId: 'acme', eventType: 'login_attempt', requestId: 'r1', ip: '203.0.113.1' };
+const decision = {
+  decision: 'block' as const,
+  riskScore: 90,
+  reasons: ['replay'],
+  matchedRules: [],
+  features: {},
+  evaluationMs: 2,
+  ruleVersion: 'v1',
+};
+
+describe('ClickHouse writer', () => {
+  it('writes an immutable event without raw IP data', async () => {
+    const fetch = vi.fn().mockResolvedValue(new Response('', { status: 200 }));
+    const writer = createClickHouseWriter({
+      url: 'http://clickhouse:8123',
+      ipHashSecret: 'secret',
+      fetch,
+    });
+    await writer.write(event, decision);
+    const body = String(fetch.mock.calls[0]?.[1]?.body);
+    expect(body).toContain(hashIp(event.ip, 'secret'));
+    expect(body).not.toContain(event.ip);
+  });
+
+  it('surfaces ClickHouse failures for callers to isolate asynchronously', async () => {
+    const writer = createClickHouseWriter({
+      url: 'http://clickhouse:8123',
+      ipHashSecret: 'secret',
+      fetch: async () => new Response('', { status: 500 }),
+    });
+    await expect(writer.write(event, decision)).rejects.toThrow('500');
+    expect(createDecisionEvent(event, decision, 'secret').ipHash).not.toBe(event.ip);
+  });
+});
