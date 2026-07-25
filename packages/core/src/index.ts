@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHmac, randomUUID } from 'node:crypto';
 import { z } from 'zod';
 
 export const riskEventSchema = z.object({
@@ -56,6 +56,11 @@ export interface RiskEngineOptions {
   ruleVersion?: string;
   shadowRules?: RiskRule[];
   thresholds?: { challenge: number; block: number };
+}
+
+export function isInRollout(identifier: string, percentage: number, secret: string): boolean {
+  const digest = createHmac('sha256', secret).update(identifier).digest();
+  return digest.readUInt32BE(0) % 100 < percentage;
 }
 
 const expression = /^([a-zA-Z][\w.]*)\s*(>=|<=|>|<|==)\s*(\d+(?:\.\d+)?)$/;

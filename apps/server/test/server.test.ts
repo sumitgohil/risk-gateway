@@ -28,6 +28,10 @@ const configStore = {
     metadata: { id: 'key-1', role: 'viewer' as const, createdAt: 'now' },
   }),
   revokeApiKey: async () => true,
+  rollout: async () => undefined,
+  ruleVersion: async () => undefined,
+  setRollout: async () => undefined,
+  clearRollout: async () => undefined,
 };
 const featureStore = { collect: async () => ({ 'ip.login_attempt.1m': 3 }) };
 
