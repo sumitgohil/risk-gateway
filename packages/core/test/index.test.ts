@@ -50,5 +50,7 @@ describe('createRiskEngine', () => {
     ).toThrow('Invalid rule expression');
     const engine = createRiskEngine({ featureStore, rules: [] });
     await expect(engine.evaluate({ ...event, tenantId: '' })).rejects.toThrow();
+    await expect(engine.evaluate({ ...event, ip: 'not-an-ip' })).rejects.toThrow();
+    await expect(engine.evaluate({ ...event, ignored: true })).rejects.toThrow();
   });
 });
