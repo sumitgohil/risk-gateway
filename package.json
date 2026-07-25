@@ -16,7 +16,7 @@
     "format:check": "prettier --check .",
     "typecheck": "pnpm --recursive run build && pnpm --recursive run typecheck",
     "emulate": "tsx scripts/emulate.ts",
-    "pack:check": "pnpm --filter './packages/*' pack --pack-destination .artifacts"
+    "pack:check": "tsx scripts/pack-check.ts"
   },
   "devDependencies": {
     "@eslint/js": "^9.18.0",
