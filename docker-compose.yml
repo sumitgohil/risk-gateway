@@ -20,6 +20,7 @@ services:
       - ./db/migrations/005_decision_reviews.sql:/docker-entrypoint-initdb.d/005_decision_reviews.sql:ro
       - ./db/migrations/006_key_lifecycle.sql:/docker-entrypoint-initdb.d/006_key_lifecycle.sql:ro
       - ./db/migrations/007_rule_rollouts.sql:/docker-entrypoint-initdb.d/007_rule_rollouts.sql:ro
+      - ./db/migrations/008_webhooks.sql:/docker-entrypoint-initdb.d/008_webhooks.sql:ro
       - ./db/seeds/001_demo.sql:/docker-entrypoint-initdb.d/002_demo.sql:ro
     healthcheck:
       test: ['CMD-SHELL', 'pg_isready -U risk_gateway -d risk_gateway']
