@@ -4,6 +4,7 @@ import {
   createDegradedDecision,
   createOverrideDecision,
   createRiskEngine,
+  isInRollout,
   riskEventSchema,
   type FeatureStore,
   type RiskDecision,
@@ -49,6 +50,10 @@ export interface ServerDependencies {
     | 'listApiKeys'
     | 'createApiKey'
     | 'revokeApiKey'
+    | 'rollout'
+    | 'ruleVersion'
+    | 'setRollout'
+    | 'clearRollout'
   >;
   featureStore: FeatureStore;
   analytics?: AnalyticsWriter;
@@ -94,10 +99,24 @@ export function buildServer(dependencies: ServerDependencies) {
       return reply.code(403).send({ error: 'tenant_mismatch' });
     const config = await dependencies.configStore.activeConfig(principal.tenantId);
     if (!config) return reply.code(404).send({ error: 'tenant_configuration_not_found' });
+    const rollout = await dependencies.configStore.rollout(principal.tenantId);
+    const candidate =
+      rollout && (!rollout.startsAt || new Date(rollout.startsAt) <= new Date())
+        ? await dependencies.configStore.ruleVersion(principal.tenantId, rollout.version)
+        : undefined;
+    const rolloutLive =
+      candidate &&
+      rollout &&
+      isInRollout(
+        parsed.data.accountId ?? parsed.data.requestId,
+        rollout.percentage,
+        parsed.data.tenantId,
+      );
     const engine = createRiskEngine({
       featureStore: dependencies.featureStore,
-      rules: config.rules,
-      ruleVersion: config.ruleVersion,
+      rules: rolloutLive ? candidate.rules : config.rules,
+      ruleVersion: rolloutLive ? candidate.ruleVersion : config.ruleVersion,
+      shadowRules: candidate ? (rolloutLive ? config.rules : candidate.rules) : undefined,
     });
     const hash = dependencies.identifierHash ?? ((value: string) => value);
     const listMatch = await dependencies.configStore.matchRiskList(principal.tenantId, {
@@ -202,6 +221,42 @@ export function buildServer(dependencies: ServerDependencies) {
     if (!(await authorize(request, tenantId, 'viewer')))
       return reply.code(403).send({ error: 'forbidden' });
     return dependencies.configStore.listRuleVersions(tenantId);
+  });
+  app.get('/v1/tenants/:tenantId/rule-rollout', async (request, reply) => {
+    const tenantId = (request.params as { tenantId: string }).tenantId;
+    if (!(await authorize(request, tenantId, 'viewer')))
+      return reply.code(403).send({ error: 'forbidden' });
+    return { rollout: await dependencies.configStore.rollout(tenantId) };
+  });
+  app.put('/v1/tenants/:tenantId/rule-rollout', async (request, reply) => {
+    const tenantId = (request.params as { tenantId: string }).tenantId;
+    const principal = await authorize(request, tenantId, 'admin');
+    const body = request.body as { version?: string; percentage?: number; startsAt?: string };
+    const percentage = body?.percentage;
+    if (
+      !principal ||
+      !body?.version ||
+      !Number.isInteger(percentage) ||
+      !percentage ||
+      percentage < 1 ||
+      percentage > 100
+    )
+      return reply.code(400).send({ error: 'invalid_rollout' });
+    if (!(await dependencies.configStore.ruleVersion(tenantId, body.version)))
+      return reply.code(404).send({ error: 'rule_version_not_found' });
+    await dependencies.configStore.setRollout(
+      tenantId,
+      { version: body.version, percentage, startsAt: body.startsAt },
+      principal.role,
+    );
+    return { version: body.version, percentage, startsAt: body.startsAt };
+  });
+  app.delete('/v1/tenants/:tenantId/rule-rollout', async (request, reply) => {
+    const tenantId = (request.params as { tenantId: string }).tenantId;
+    const principal = await authorize(request, tenantId, 'admin');
+    if (!principal) return reply.code(403).send({ error: 'forbidden' });
+    await dependencies.configStore.clearRollout(tenantId, principal.role);
+    return reply.code(204).send();
   });
   app.get('/v1/tenants/:tenantId/audit-records', async (request, reply) => {
     const tenantId = (request.params as { tenantId: string }).tenantId;

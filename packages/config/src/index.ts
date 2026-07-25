@@ -29,6 +29,11 @@ export interface TenantDecisionPolicy {
   redisFailurePolicy: 'fail_open' | 'fail_closed';
   shadowVersion?: string;
 }
+export interface RuleRollout {
+  version: string;
+  percentage: number;
+  startsAt?: string;
+}
 export type RiskListKind = 'allow' | 'block';
 export type RiskSubjectType = 'ip' | 'account' | 'visitor' | 'request';
 export type ReviewOutcome = 'confirmed_fraud' | 'false_positive' | 'inconclusive';
@@ -276,6 +281,50 @@ export class PostgresConfigStore {
       [tenantId, policy.redisFailurePolicy, policy.shadowVersion ?? null],
     );
     await this.audit(tenantId, actor, 'decision_policy_updated', policy);
+  }
+
+  async rollout(tenantId: string): Promise<RuleRollout | undefined> {
+    const { rows } = await this.db.query<{
+      rollout_version: string | null;
+      rollout_percentage: number | null;
+      rollout_starts_at: string | null;
+    }>(
+      'SELECT rollout_version, rollout_percentage, rollout_starts_at FROM tenant_decision_settings WHERE tenant_id = $1',
+      [tenantId],
+    );
+    const row = rows[0];
+    return row?.rollout_version && row.rollout_percentage
+      ? {
+          version: row.rollout_version,
+          percentage: row.rollout_percentage,
+          startsAt: row.rollout_starts_at ?? undefined,
+        }
+      : undefined;
+  }
+
+  async ruleVersion(tenantId: string, version: string): Promise<TenantConfig | undefined> {
+    const { rows } = await this.db.query<ConfigRow>(
+      'SELECT tenant_id, version, rules FROM rule_versions WHERE tenant_id = $1 AND version = $2',
+      [tenantId, version],
+    );
+    const row = rows[0];
+    return row && { tenantId: row.tenant_id, ruleVersion: row.version, rules: row.rules };
+  }
+
+  async setRollout(tenantId: string, rollout: RuleRollout, actor: string): Promise<void> {
+    await this.db.query(
+      `INSERT INTO tenant_decision_settings (tenant_id, rollout_version, rollout_percentage, rollout_starts_at) VALUES ($1, $2, $3, $4) ON CONFLICT (tenant_id) DO UPDATE SET rollout_version = EXCLUDED.rollout_version, rollout_percentage = EXCLUDED.rollout_percentage, rollout_starts_at = EXCLUDED.rollout_starts_at`,
+      [tenantId, rollout.version, rollout.percentage, rollout.startsAt ?? null],
+    );
+    await this.audit(tenantId, actor, 'rule_rollout_configured', rollout);
+  }
+
+  async clearRollout(tenantId: string, actor: string): Promise<void> {
+    await this.db.query(
+      'UPDATE tenant_decision_settings SET rollout_version = NULL, rollout_percentage = NULL, rollout_starts_at = NULL WHERE tenant_id = $1',
+      [tenantId],
+    );
+    await this.audit(tenantId, actor, 'rule_rollout_cleared', {});
   }
 
   async addRiskListEntry(
