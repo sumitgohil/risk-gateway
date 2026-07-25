@@ -17,7 +17,10 @@ interface EvaluationResult {
   evaluationMs?: number;
 }
 
-const expectedNonSuccessStatuses: Record<string, number> = { api_key_throttle: 429 };
+const expectedNonSuccessStatuses: Record<string, number> = {
+  api_key_throttle: 429,
+  invalid_request_rejected: 400,
+};
 
 interface K6Summary {
   checks?: string;
@@ -146,6 +149,23 @@ async function main() {
   try {
     await compose('up', '--build', '--wait');
     const results: EvaluationResult[] = [];
+    results.push(await expectStatus('health_live', '/health/live', 'GET', undefined, 200));
+    results.push(await expectStatus('health_ready', '/health/ready', 'GET', undefined, 200));
+    results.push(
+      await expectStatus(
+        'invalid_request_rejected',
+        '/v1/risk/evaluate',
+        'POST',
+        { tenantId: 'acme', eventType: 'login_attempt', requestId: 'bad', ip: 'not-an-ip' },
+        400,
+      ),
+    );
+    const metrics = await fetch('http://localhost:3000/metrics', {
+      headers: { authorization: 'Bearer local-development-metrics-token' },
+    });
+    if (metrics.status !== 200 || !(await metrics.text()).includes('risk_gateway_decisions_total'))
+      throw new Error('expected token-protected metrics endpoint');
+    results.push({ requestId: 'metrics_token', status: 200, decision: 'control_plane_ok' });
     const first = await evaluate('emulation-1');
     results.push(first);
     if (first.status !== 200 || first.decision !== 'allow')
