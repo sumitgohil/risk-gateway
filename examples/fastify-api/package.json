@@ -1,0 +1,14 @@
+{
+  "name": "@risk-gateway/example-fastify-api",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "vitest run",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@risk-gateway/fastify": "workspace:*",
+    "fastify": "^5.2.1"
+  }
+}
