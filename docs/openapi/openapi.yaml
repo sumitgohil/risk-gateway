@@ -1,0 +1,39 @@
+openapi: 3.1.0
+info:
+  title: Risk Gateway API
+  version: 0.1.0
+paths:
+  /v1/risk/evaluate:
+    post:
+      summary: Evaluate a request's abuse risk
+      security: [{ ApiKeyAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RiskEvent'
+      responses:
+        '200': { description: Decision returned }
+        '400': { description: Invalid event }
+        '401': { description: Invalid API key }
+        '403': { description: API key and tenant mismatch }
+  /health:
+    get: { summary: Liveness probe, responses: { '200': { description: Healthy } } }
+  /ready:
+    get: { summary: Readiness probe, responses: { '200': { description: Ready } } }
+components:
+  securitySchemes:
+    ApiKeyAuth: { type: apiKey, in: header, name: x-api-key }
+  schemas:
+    RiskEvent:
+      type: object
+      required: [tenantId, eventType, requestId, ip]
+      properties:
+        tenantId: { type: string }
+        eventType: { type: string }
+        requestId: { type: string }
+        ip: { type: string }
+        accountId: { type: string }
+        visitorId: { type: string }
+        outcome: { type: string, enum: [success, failure] }
