@@ -149,6 +149,27 @@ async function main() {
     );
     control.push(
       await expectStatus(
+        'decision_search',
+        '/v1/tenants/acme/decisions?limit=10',
+        'GET',
+        undefined,
+        200,
+      ),
+    );
+    control.push(
+      await expectStatus(
+        'analytics_summary',
+        '/v1/tenants/acme/analytics/summary?bucket=hour',
+        'GET',
+        undefined,
+        200,
+      ),
+    );
+    control.push(
+      await expectStatus('review_queue', '/v1/tenants/acme/review-queue', 'GET', undefined, 200),
+    );
+    control.push(
+      await expectStatus(
         'rule_shadow',
         '/v1/tenants/acme/rule-versions/v2/shadow',
         'POST',
@@ -201,6 +222,40 @@ async function main() {
     );
     control.push(
       await expectStatus('review_list', '/v1/tenants/acme/reviews', 'GET', undefined, 200),
+    );
+    const listResponse = await request('/v1/tenants/acme/risk-lists?kind=block', 'GET');
+    const listEntries = (await listResponse.json()) as Array<{ id: string }>;
+    const blockEntry = listEntries[0];
+    if (!blockEntry) throw new Error('expected blocklist entry');
+    control.push(
+      await expectStatus(
+        'blocklist_remove',
+        `/v1/tenants/acme/risk-lists/${blockEntry.id}`,
+        'DELETE',
+        undefined,
+        204,
+      ),
+    );
+    const keyResponse = await request('/v1/tenants/acme/api-keys', 'POST', {
+      label: 'emulation-rotation',
+      role: 'viewer',
+    });
+    if (keyResponse.status !== 201)
+      throw new Error(`api_key_create expected HTTP 201, received ${keyResponse.status}`);
+    const createdKey = (await keyResponse.json()) as { metadata: { id: string }; key: string };
+    if (!createdKey.key.startsWith('rg_live_')) throw new Error('expected a one-time API key');
+    control.push({ requestId: 'api_key_create', status: 201, decision: 'control_plane_ok' });
+    control.push(
+      await expectStatus('api_key_list', '/v1/tenants/acme/api-keys', 'GET', undefined, 200),
+    );
+    control.push(
+      await expectStatus(
+        'api_key_revoke',
+        `/v1/tenants/acme/api-keys/${createdKey.metadata.id}`,
+        'DELETE',
+        undefined,
+        204,
+      ),
     );
     results.push(...control);
     const { stdout } = await compose('--profile', 'load', 'run', '--rm', 'k6');
