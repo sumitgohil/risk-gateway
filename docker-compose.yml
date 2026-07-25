@@ -60,6 +60,7 @@ services:
       CLICKHOUSE_PASSWORD: risk_gateway
       IP_HASH_SECRET: local-development-secret
       ROLLOUT_HASH_SECRET: local-development-rollout-secret
+      WEBHOOK_SIGNING_SECRET: local-development-webhook-signing-secret
       SERVER_PORT: 3000
     ports:
       - '3000:3000'

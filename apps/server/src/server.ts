@@ -21,7 +21,7 @@ import type { RiskRule } from '@risk-gateway/core';
 import type { InvestigationStore } from '@risk-gateway/clickhouse';
 import { RedisFeatureStoreError } from '@risk-gateway/redis';
 import type { ApiKeyRateLimiter } from '@risk-gateway/redis';
-import type { DeliveryHistory } from './webhooks.js';
+import { deriveWebhookSecret, type DeliveryHistory } from './webhooks.js';
 import { createMetrics } from './metrics.js';
 import {
   apiKeyBodySchema,
@@ -91,6 +91,7 @@ export interface ServerDependencies {
   identifierHash?: (value: string) => string;
   rateLimiter?: ApiKeyRateLimiter;
   rolloutHashSecret?: string;
+  webhookSigningSecret?: string;
   rateLimits?: Partial<{
     evaluationTenantPerMinute: number;
     analyticsPerMinute: number;
@@ -428,17 +429,20 @@ export function buildServer(dependencies: ServerDependencies) {
         body.value.events.some((event) => !supported.includes(event))
       )
         return invalid(reply);
-      return reply
-        .code(201)
-        .send(
-          await dependencies.configStore.createWebhook(
-            tenantId,
-            destination.toString(),
-            body.value.secret,
-            body.value.events,
-            principal.role,
-          ),
-        );
+      const endpoint = await dependencies.configStore.createWebhook(
+        tenantId,
+        destination.toString(),
+        'derived',
+        body.value.events,
+        principal.keyId,
+      );
+      return reply.code(201).send({
+        ...endpoint,
+        signingSecret: deriveWebhookSecret(
+          endpoint.id,
+          dependencies.webhookSigningSecret ?? 'development-webhook-signing-secret',
+        ),
+      });
     } catch {
       return reply.code(400).send({ error: 'invalid_webhook' });
     }

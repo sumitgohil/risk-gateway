@@ -178,7 +178,6 @@ async function main() {
         'POST',
         {
           url: 'https://example.com/risk-gateway',
-          secret: 'emulation-secret',
           events: ['decision.blocked', 'review.created'],
         },
         201,
