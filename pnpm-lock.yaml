@@ -41,6 +41,12 @@ importers:
         specifier: ^3.24.1
         version: 3.25.76
 
+  packages/redis:
+    dependencies:
+      '@risk-gateway/core':
+        specifier: workspace:*
+        version: link:../core
+
 packages:
   '@esbuild/aix-ppc64@0.21.5':
     resolution:

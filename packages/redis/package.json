@@ -1,0 +1,26 @@
+{
+  "name": "@risk-gateway/redis",
+  "version": "0.1.0",
+  "description": "Redis-backed features for @risk-gateway/core.",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "vitest run",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@risk-gateway/core": "workspace:*"
+  }
+}
