@@ -50,6 +50,7 @@ services:
   server:
     build: .
     environment:
+      NODE_ENV: development
       REDIS_URL: redis://redis:6379
       DATABASE_URL: postgres://risk_gateway:risk_gateway@postgres:5432/risk_gateway
       CLICKHOUSE_URL: http://clickhouse:8123
@@ -58,6 +59,8 @@ services:
       IP_HASH_SECRET: local-development-secret
       ROLLOUT_HASH_SECRET: local-development-rollout-secret
       WEBHOOK_SIGNING_SECRET: local-development-webhook-signing-secret
+      METRICS_EXPOSURE: token
+      METRICS_AUTH_TOKEN: local-development-metrics-token
       SERVER_PORT: 3000
     ports:
       - '3000:3000'

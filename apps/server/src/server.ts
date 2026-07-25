@@ -92,6 +92,10 @@ export interface ServerDependencies {
   rateLimiter?: ApiKeyRateLimiter;
   rolloutHashSecret?: string;
   webhookSigningSecret?: string;
+  metrics?: {
+    exposure: 'private' | 'token' | 'public' | 'disabled';
+    token?: string;
+  };
   rateLimits?: Partial<{
     evaluationTenantPerMinute: number;
     analyticsPerMinute: number;
@@ -140,9 +144,22 @@ export function buildServer(dependencies: ServerDependencies) {
     if (request.url.startsWith('/v1/tenants/'))
       metrics.recordManagement(request.routeOptions.url ?? 'tenant_api', reply.statusCode);
   });
-  app.get('/health', async () => ({ status: 'ok' }));
-  app.get('/ready', async () => ({ status: 'ready' }));
-  app.get('/metrics', async (_request, reply) => {
+  const metricsAccess = dependencies.metrics ?? { exposure: 'private' as const };
+  const live = async () => ({ status: 'ok' });
+  const ready = async () => ({ status: 'ready' });
+  app.get('/health', live);
+  app.get('/ready', ready);
+  app.get('/health/live', live);
+  app.get('/health/ready', ready);
+  app.get('/metrics', async (request, reply) => {
+    if (metricsAccess.exposure === 'disabled') return reply.code(404).send({ error: 'not_found' });
+    if (
+      metricsAccess.exposure === 'token' &&
+      request.headers.authorization !== `Bearer ${metricsAccess.token}`
+    )
+      return reply.code(401).send({ error: 'unauthorized' });
+    if (metricsAccess.exposure === 'private' && !['127.0.0.1', '::1'].includes(request.ip))
+      return reply.code(404).send({ error: 'not_found' });
     reply.header('content-type', metrics.registry.contentType);
     return metrics.registry.metrics();
   });
