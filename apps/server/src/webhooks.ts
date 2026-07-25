@@ -17,6 +17,85 @@ export interface WebhookDeliveryStore {
   retry(id: string, attempts: number, error: string, nextAttemptAt?: Date): Promise<void>;
 }
 
+export interface DeliveryHistory {
+  id: string;
+  endpointId: string;
+  eventId: string;
+  eventType: string;
+  status: string;
+  attempts: number;
+  nextAttemptAt?: string;
+  lastError?: string;
+  createdAt: string;
+}
+
+interface SqlClient {
+  query<T>(sql: string, values?: unknown[]): Promise<{ rows: T[] }>;
+}
+
+/** PostgreSQL queue using SKIP LOCKED, safe for multiple server processes. */
+export class PostgresWebhookDeliveryStore implements WebhookDeliveryStore {
+  constructor(private readonly db: SqlClient) {}
+  async enqueue(
+    tenantId: string,
+    eventType: string,
+    eventId: string,
+    payload: unknown,
+  ): Promise<void> {
+    await this.db.query(
+      `INSERT INTO webhook_deliveries (endpoint_id, event_id, event_type, payload)
+       SELECT id, $3::uuid, $2, $4::jsonb FROM webhook_endpoints
+       WHERE tenant_id = $1 AND enabled = true AND events ? $2
+       ON CONFLICT (endpoint_id, event_id) DO NOTHING`,
+      [tenantId, eventType, eventId, JSON.stringify(payload)],
+    );
+  }
+  async claimDue(): Promise<WebhookDelivery | undefined> {
+    const { rows } = await this.db.query<WebhookDelivery & { secret: string }>(
+      `WITH claimed AS (
+        SELECT id FROM webhook_deliveries WHERE status = 'pending' AND next_attempt_at <= NOW()
+        ORDER BY next_attempt_at FOR UPDATE SKIP LOCKED LIMIT 1
+       ) UPDATE webhook_deliveries d SET status = 'processing'
+       FROM claimed, webhook_endpoints e
+       WHERE d.id = claimed.id AND e.id = d.endpoint_id
+       RETURNING id, event_id AS "eventId", e.url, e.secret, event_type AS "eventType", payload, attempts`,
+    );
+    return rows[0];
+  }
+  async complete(id: string): Promise<void> {
+    await this.db.query(
+      "UPDATE webhook_deliveries SET status = 'delivered', delivered_at = NOW(), last_error = NULL WHERE id = $1",
+      [id],
+    );
+  }
+  async retry(id: string, attempts: number, error: string, nextAttemptAt?: Date): Promise<void> {
+    await this.db.query(
+      `UPDATE webhook_deliveries SET attempts = $2, last_error = $3,
+       status = CASE WHEN $2 >= 6 THEN 'failed' ELSE 'pending' END,
+       next_attempt_at = COALESCE($4, next_attempt_at) WHERE id = $1`,
+      [id, attempts, error.slice(0, 1000), nextAttemptAt?.toISOString() ?? null],
+    );
+  }
+  async list(tenantId: string, limit = 100): Promise<DeliveryHistory[]> {
+    const { rows } = await this.db.query<DeliveryHistory>(
+      `SELECT d.id, d.endpoint_id AS "endpointId", d.event_id AS "eventId", d.event_type AS "eventType", d.status, d.attempts,
+       d.next_attempt_at AS "nextAttemptAt", d.last_error AS "lastError", d.created_at AS "createdAt"
+       FROM webhook_deliveries d JOIN webhook_endpoints e ON e.id = d.endpoint_id
+       WHERE e.tenant_id = $1 ORDER BY d.created_at DESC LIMIT $2`,
+      [tenantId, limit],
+    );
+    return rows;
+  }
+  async retryNow(tenantId: string, id: string): Promise<boolean> {
+    const { rows } = await this.db.query<{ id: string }>(
+      `UPDATE webhook_deliveries d SET status = 'pending', next_attempt_at = NOW(), last_error = NULL
+       FROM webhook_endpoints e WHERE d.endpoint_id = e.id AND e.tenant_id = $1 AND d.id = $2 RETURNING d.id`,
+      [tenantId, id],
+    );
+    return Boolean(rows[0]);
+  }
+}
+
 export function signWebhookPayload(payload: unknown, secret: string): string {
   return createHmac('sha256', secret).update(JSON.stringify(payload)).digest('hex');
 }

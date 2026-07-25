@@ -1,6 +1,6 @@
 {
   "name": "@risk-gateway/redis",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Redis-backed features for @risk-gateway/core.",
   "type": "module",
   "main": "./dist/index.js",

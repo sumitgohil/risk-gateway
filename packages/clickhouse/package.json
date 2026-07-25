@@ -1,6 +1,6 @@
 {
   "name": "@risk-gateway/clickhouse",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Privacy-aware ClickHouse event writer for Risk Gateway.",
   "type": "module",
   "main": "./dist/index.js",

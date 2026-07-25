@@ -24,6 +24,10 @@ pnpm emulate
 
 `pnpm emulate` starts Redis, PostgreSQL, ClickHouse, and the API; validates allow, velocity-block, and replay-block flows; then runs a short k6 smoke test. It cleans up the Compose stack when finished.
 
+## v0.4 operations
+
+Evaluation keys can have an optional per-minute limit; exhausted keys receive `429` and `Retry-After`. Webhooks are HTTPS-only and their secret is write-only. Deliveries are at-least-once, signed with HMAC-SHA256 and use stable event IDs so receivers can deduplicate. The internal admin console is available on port 8080 in Compose and stores entered credentials only in browser `sessionStorage`.
+
 ## SDK usage
 
 ```ts

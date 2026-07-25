@@ -1,6 +1,6 @@
 {
   "name": "@risk-gateway/fastify",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Fastify integration for @risk-gateway/core.",
   "type": "module",
   "main": "./dist/index.js",

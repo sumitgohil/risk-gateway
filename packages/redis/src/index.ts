@@ -55,6 +55,49 @@ export interface RedisFeatureStore extends FeatureStore {
   health(): Promise<{ healthy: boolean; circuitOpen: boolean }>;
 }
 
+export interface ApiKeyRateLimiter {
+  consume(
+    tenantId: string,
+    keyId: string,
+    perMinute: number,
+  ): Promise<{ allowed: boolean; retryAfterSeconds: number }>;
+}
+
+const apiKeyRateLimitLua = `
+local key, now, capacity, refill = KEYS[1], tonumber(ARGV[1]), tonumber(ARGV[2]), tonumber(ARGV[3])
+local values = redis.call('HMGET', key, 'tokens', 'updatedAt')
+local tokens = tonumber(values[1]) or capacity
+local updatedAt = tonumber(values[2]) or now
+tokens = math.min(capacity, tokens + ((now - updatedAt) / 1000) * refill)
+local allowed = 0
+if tokens >= 1 then tokens = tokens - 1; allowed = 1 end
+redis.call('HMSET', key, 'tokens', tokens, 'updatedAt', now)
+redis.call('PEXPIRE', key, math.ceil((capacity / refill) * 2000))
+return {allowed, tokens}
+`;
+
+/** Atomic Redis token bucket. A distinct key per tenant/key prevents cross-tenant interference. */
+export function createApiKeyRateLimiter(
+  client: RedisCommands,
+  prefix = 'risk-gateway:v1',
+): ApiKeyRateLimiter {
+  return {
+    async consume(tenantId, keyId, perMinute) {
+      const raw = await client.eval(apiKeyRateLimitLua, {
+        keys: [`${prefix}:rate-limit:${tenantId}:${keyId}`],
+        arguments: [String(Date.now()), String(perMinute), String(perMinute / 60)],
+      });
+      const values = raw as [number, number];
+      const allowed = Number(values[0]) === 1;
+      const tokens = Number(values[1]);
+      return {
+        allowed,
+        retryAfterSeconds: Math.max(1, Math.ceil(Math.max(0, 1 - tokens) / (perMinute / 60))),
+      };
+    },
+  };
+}
+
 export class RedisFeatureStoreError extends Error {
   constructor(
     readonly cause: unknown,

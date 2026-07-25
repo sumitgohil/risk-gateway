@@ -17,6 +17,8 @@ interface EvaluationResult {
   evaluationMs?: number;
 }
 
+const expectedNonSuccessStatuses: Record<string, number> = { api_key_throttle: 429 };
+
 interface K6Summary {
   checks?: string;
   checkCount?: string;
@@ -37,6 +39,17 @@ async function request(path: string, method: string, body?: unknown) {
       body === undefined
         ? { 'x-api-key': 'demo-api-key' }
         : { 'content-type': 'application/json', 'x-api-key': 'demo-api-key' },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+}
+
+async function requestWithKey(path: string, method: string, apiKey: string, body?: unknown) {
+  return fetch(`http://localhost:3000${path}`, {
+    method,
+    headers:
+      body === undefined
+        ? { 'x-api-key': apiKey }
+        : { 'content-type': 'application/json', 'x-api-key': apiKey },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
 }
@@ -95,11 +108,22 @@ async function writeReport(results: EvaluationResult[], rawK6Output: string) {
     .replaceAll(':', '-')
     .replace(/\.\d{3}Z$/, 'Z');
   const directory = resolve('reports');
-  const outcome = results.every((result) => result.status >= 200 && result.status < 300)
-    ? 'passed'
-    : 'failed';
+  const unexpected = results.filter(
+    (result) =>
+      !(
+        (result.status >= 200 && result.status < 300) ||
+        expectedNonSuccessStatuses[result.requestId] === result.status
+      ),
+  );
+  const outcome = unexpected.length === 0 ? 'passed' : 'failed';
   const k6 = k6Summary(rawK6Output);
-  const report = { generatedAt: new Date().toISOString(), outcome, scenarios: results, k6 };
+  const report = {
+    generatedAt: new Date().toISOString(),
+    outcome,
+    scenarios: results,
+    unexpectedScenarios: unexpected,
+    k6,
+  };
   const rows = results
     .map(
       (result) =>
@@ -143,6 +167,19 @@ async function main() {
         {
           version: 'v2',
           rules: [{ id: 'v2-safe', when: 'ip.login_attempt.1m > 1000', score: 10 }],
+        },
+        201,
+      ),
+    );
+    control.push(
+      await expectStatus(
+        'webhook_create',
+        '/v1/tenants/acme/webhooks',
+        'POST',
+        {
+          url: 'https://example.com/risk-gateway',
+          secret: 'emulation-secret',
+          events: ['decision.blocked', 'review.created'],
         },
         201,
       ),
@@ -223,6 +260,22 @@ async function main() {
     control.push(
       await expectStatus('review_list', '/v1/tenants/acme/reviews', 'GET', undefined, 200),
     );
+    await new Promise((resolveDelay) => setTimeout(resolveDelay, 1_200));
+    const deliveryResponse = await request('/v1/tenants/acme/webhook-deliveries', 'GET');
+    const deliveries = (await deliveryResponse.json()) as Array<{
+      eventType: string;
+      status: string;
+    }>;
+    if (
+      deliveryResponse.status !== 200 ||
+      !deliveries.some((delivery) => delivery.eventType === 'review.created')
+    )
+      throw new Error('expected webhook delivery history');
+    control.push({
+      requestId: 'webhook_delivery_history',
+      status: 200,
+      decision: 'control_plane_ok',
+    });
     const listResponse = await request('/v1/tenants/acme/risk-lists?kind=block', 'GET');
     const listEntries = (await listResponse.json()) as Array<{ id: string }>;
     const blockEntry = listEntries[0];
@@ -239,15 +292,49 @@ async function main() {
     const keyResponse = await request('/v1/tenants/acme/api-keys', 'POST', {
       label: 'emulation-rotation',
       role: 'viewer',
+      rateLimitPerMinute: 1,
     });
     if (keyResponse.status !== 201)
       throw new Error(`api_key_create expected HTTP 201, received ${keyResponse.status}`);
     const createdKey = (await keyResponse.json()) as { metadata: { id: string }; key: string };
     if (!createdKey.key.startsWith('rg_live_')) throw new Error('expected a one-time API key');
     control.push({ requestId: 'api_key_create', status: 201, decision: 'control_plane_ok' });
+    const keyPatch = await request(`/v1/tenants/acme/api-keys/${createdKey.metadata.id}`, 'PATCH', {
+      rateLimitPerMinute: 1,
+    });
+    if (keyPatch.status !== 200 || 'key' in ((await keyPatch.json()) as object))
+      throw new Error('expected secret-free API key update');
+    control.push({ requestId: 'api_key_update', status: 200, decision: 'control_plane_ok' });
+    const limitedRequest = {
+      tenantId: 'acme',
+      eventType: 'login_attempt',
+      requestId: 'limited-1',
+      ip: '203.0.113.99',
+    };
+    const rateFirst = await requestWithKey(
+      '/v1/risk/evaluate',
+      'POST',
+      createdKey.key,
+      limitedRequest,
+    );
+    const rateSecond = await requestWithKey('/v1/risk/evaluate', 'POST', createdKey.key, {
+      ...limitedRequest,
+      requestId: 'limited-2',
+    });
+    if (
+      rateFirst.status !== 200 ||
+      rateSecond.status !== 429 ||
+      !rateSecond.headers.get('retry-after')
+    )
+      throw new Error('expected API key rate limiting');
+    control.push({ requestId: 'api_key_throttle', status: 429, decision: 'control_plane_ok' });
     control.push(
       await expectStatus('api_key_list', '/v1/tenants/acme/api-keys', 'GET', undefined, 200),
     );
+    const adminResponse = await fetch('http://localhost:8080');
+    if (!adminResponse.ok || !(await adminResponse.text()).includes('root'))
+      throw new Error('expected admin UI smoke response');
+    control.push({ requestId: 'admin_ui_smoke', status: 200, decision: 'control_plane_ok' });
     control.push(
       await expectStatus(
         'api_key_revoke',
@@ -260,7 +347,9 @@ async function main() {
     results.push(...control);
     const { stdout } = await compose('--profile', 'load', 'run', '--rm', 'k6');
     await writeReport(results, stdout);
-    console.log('Emulation passed: allow, velocity block, replay block, and k6 smoke test.');
+    console.log(
+      'Emulation passed: decisions, rollout, webhooks, key throttling, admin UI, and k6 smoke test.',
+    );
   } finally {
     await compose('down', '--volumes', '--remove-orphans');
   }

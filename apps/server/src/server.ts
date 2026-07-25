@@ -1,4 +1,4 @@
-import { createHmac } from 'node:crypto';
+import { createHmac, randomUUID } from 'node:crypto';
 import Fastify from 'fastify';
 import {
   createDegradedDecision,
@@ -22,6 +22,8 @@ import type {
 import type { RiskRule } from '@risk-gateway/core';
 import type { InvestigationStore } from '@risk-gateway/clickhouse';
 import { RedisFeatureStoreError } from '@risk-gateway/redis';
+import type { ApiKeyRateLimiter } from '@risk-gateway/redis';
+import type { DeliveryHistory } from './webhooks.js';
 import { createMetrics } from './metrics.js';
 
 export interface AnalyticsWriter {
@@ -65,6 +67,17 @@ export interface ServerDependencies {
   investigations?: InvestigationStore;
   failurePolicy?: 'fail_open' | 'fail_closed';
   identifierHash?: (value: string) => string;
+  rateLimiter?: ApiKeyRateLimiter;
+  deliveries?: {
+    enqueue(
+      tenantId: string,
+      eventType: WebhookEvent,
+      eventId: string,
+      payload: unknown,
+    ): Promise<void>;
+    list(tenantId: string, limit?: number): Promise<DeliveryHistory[]>;
+    retryNow(tenantId: string, id: string): Promise<boolean>;
+  };
 }
 
 export function buildServer(dependencies: ServerDependencies) {
@@ -99,6 +112,18 @@ export function buildServer(dependencies: ServerDependencies) {
     const principal = await dependencies.configStore.authenticate(apiKey);
     if (!principal) return reply.code(401).send({ error: 'invalid_api_key' });
     void dependencies.configStore.markApiKeyUsed(principal.keyId);
+    if (principal.rateLimitPerMinute && dependencies.rateLimiter) {
+      const limit = await dependencies.rateLimiter.consume(
+        principal.tenantId,
+        principal.keyId,
+        principal.rateLimitPerMinute,
+      );
+      if (!limit.allowed)
+        return reply
+          .header('retry-after', String(limit.retryAfterSeconds))
+          .code(429)
+          .send({ error: 'rate_limited' });
+    }
     const parsed = riskEventSchema.safeParse(request.body);
     if (!parsed.success)
       return reply.code(400).send({ error: 'invalid_event', details: parsed.error.flatten() });
@@ -156,6 +181,21 @@ export function buildServer(dependencies: ServerDependencies) {
       void dependencies.analytics
         .write(parsed.data, decision)
         .catch((error: unknown) => request.log.warn({ error }, 'analytics_write_failed'));
+    const eventType: WebhookEvent | undefined =
+      decision.decision === 'block'
+        ? 'decision.blocked'
+        : decision.degraded
+          ? 'decision.degraded'
+          : undefined;
+    if (eventType && dependencies.deliveries)
+      void dependencies.deliveries
+        .enqueue(principal.tenantId, eventType, decision.decisionId, {
+          id: decision.decisionId,
+          type: eventType,
+          tenantId: principal.tenantId,
+          decision,
+        })
+        .catch((error: unknown) => request.log.warn({ error }, 'webhook_enqueue_failed'));
     return reply.send(decision);
   });
   app.get('/v1/tenants/:tenantId/decisions', async (request, reply) => {
@@ -483,6 +523,50 @@ export function buildServer(dependencies: ServerDependencies) {
       return reply.code(404).send({ error: 'api_key_not_found' });
     return reply.code(204).send();
   });
+  app.patch('/v1/tenants/:tenantId/api-keys/:id', async (request, reply) => {
+    const params = request.params as { tenantId: string; id: string };
+    const principal = await authorize(request, params.tenantId, 'admin');
+    const body = request.body as { expiresAt?: string | null; rateLimitPerMinute?: number | null };
+    if (
+      !principal ||
+      !body ||
+      (body.rateLimitPerMinute !== undefined &&
+        body.rateLimitPerMinute !== null &&
+        (!Number.isInteger(body.rateLimitPerMinute) || body.rateLimitPerMinute < 1))
+    )
+      return reply.code(400).send({ error: 'invalid_api_key' });
+    const updater = dependencies.configStore as typeof dependencies.configStore & {
+      updateApiKey?: (
+        tenantId: string,
+        id: string,
+        changes: typeof body,
+        actor: string,
+      ) => Promise<unknown>;
+    };
+    if (!updater.updateApiKey) return reply.code(503).send({ error: 'key_updates_unavailable' });
+    const metadata = await updater.updateApiKey(params.tenantId, params.id, body, principal.role);
+    return metadata ? reply.send(metadata) : reply.code(404).send({ error: 'api_key_not_found' });
+  });
+  app.get('/v1/tenants/:tenantId/webhook-deliveries', async (request, reply) => {
+    const tenantId = (request.params as { tenantId: string }).tenantId;
+    if (!(await authorize(request, tenantId, 'viewer')))
+      return reply.code(403).send({ error: 'forbidden' });
+    if (!dependencies.deliveries) return reply.code(503).send({ error: 'delivery_unavailable' });
+    const limit = Math.min(
+      Math.max(Number((request.query as { limit?: string }).limit ?? 50), 1),
+      100,
+    );
+    return dependencies.deliveries.list(tenantId, limit);
+  });
+  app.post('/v1/tenants/:tenantId/webhook-deliveries/:id/retry', async (request, reply) => {
+    const params = request.params as { tenantId: string; id: string };
+    if (!(await authorize(request, params.tenantId, 'admin')))
+      return reply.code(403).send({ error: 'forbidden' });
+    if (!dependencies.deliveries) return reply.code(503).send({ error: 'delivery_unavailable' });
+    return (await dependencies.deliveries.retryNow(params.tenantId, params.id))
+      ? { id: params.id, status: 'pending' }
+      : reply.code(404).send({ error: 'delivery_not_found' });
+  });
   app.get('/v1/tenants/:tenantId/reviews', async (request, reply) => {
     const tenantId = (request.params as { tenantId: string }).tenantId;
     if (!(await authorize(request, tenantId, 'viewer')))
@@ -505,6 +589,15 @@ export function buildServer(dependencies: ServerDependencies) {
       note: body.note,
       reviewer: principal.role,
     });
+    if (dependencies.deliveries)
+      void dependencies.deliveries
+        .enqueue(params.tenantId, 'review.created', randomUUID(), {
+          id: params.decisionId,
+          type: 'review.created',
+          tenantId: params.tenantId,
+          review: { decisionId: params.decisionId, outcome: body.outcome, note: body.note },
+        })
+        .catch((error: unknown) => request.log.warn({ error }, 'webhook_enqueue_failed'));
     return reply.code(201).send({ decisionId: params.decisionId, outcome: body.outcome });
   });
   return app;

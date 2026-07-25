@@ -1,6 +1,6 @@
 {
   "name": "risk-gateway",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "private": true,
   "description": "Explainable, Redis-backed API abuse and risk decisions.",
   "packageManager": "pnpm@9.15.0",
@@ -16,7 +16,8 @@
     "format:check": "prettier --check .",
     "typecheck": "pnpm --recursive run build && pnpm --recursive run typecheck",
     "emulate": "tsx scripts/emulate.ts",
-    "pack:check": "tsx scripts/pack-check.ts"
+    "pack:check": "tsx scripts/pack-check.ts",
+    "terraform:check": "terraform -chdir=infra/terraform fmt -check && terraform -chdir=infra/terraform validate"
   },
   "devDependencies": {
     "@eslint/js": "^9.18.0",
