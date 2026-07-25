@@ -1,6 +1,6 @@
 {
   "name": "@risk-gateway/core",
-  "version": "0.1.0",
+  "version": "0.3.0",
   "description": "Explainable risk-decision engine for API abuse detection.",
   "type": "module",
   "main": "./dist/index.js",
