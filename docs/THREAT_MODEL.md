@@ -1,5 +1,9 @@
 # Threat model
 
+## Analytics privacy and operational access
+
+Decision analytics persist HMAC identifiers only; raw IP, account, visitor, and request values remain in the live evaluation path. Events expire after 90 days. Tenant API keys are stored as hashes, returned only once on creation, and may be revoked or allowed to expire. OTLP is disabled unless `OTEL_EXPORTER_OTLP_ENDPOINT` is configured.
+
 ## Assets
 
 Tenant API keys, request metadata, rule configurations, decisions, and identifier-derived risk signals.

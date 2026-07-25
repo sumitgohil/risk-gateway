@@ -39,12 +39,44 @@ export interface DecisionReview {
   reviewer: string;
   createdAt?: string;
 }
-export interface ApiKeyMetadata { id: string; label?: string; role: ApiKeyRole; createdAt: string; expiresAt?: string; revokedAt?: string }
-export interface AuditRecord { id: string; action: string; payload: unknown; createdAt: string }
-export interface RiskListEntry { id: string; kind: RiskListKind; subjectType: RiskSubjectType; createdAt: string }
+export interface ApiKeyMetadata {
+  id: string;
+  label?: string;
+  role: ApiKeyRole;
+  createdAt: string;
+  expiresAt?: string;
+  revokedAt?: string;
+}
+export interface AuditRecord {
+  id: string;
+  action: string;
+  payload: unknown;
+  createdAt: string;
+}
+export interface RiskListEntry {
+  id: string;
+  kind: RiskListKind;
+  subjectType: RiskSubjectType;
+  createdAt: string;
+}
 
 type ConfigRow = { tenant_id: string; version: string; rules: RiskRule[] };
 type ApiKeyRow = { key_hash: string; tenant_id: string; role: ApiKeyRole };
+type ApiKeyMetadataRow = {
+  id: string;
+  label: string | null;
+  role: ApiKeyRole;
+  created_at: string;
+  expires_at: string | null;
+  revoked_at: string | null;
+};
+type RiskListEntryRow = {
+  id: string;
+  kind: RiskListKind;
+  subject_type: RiskSubjectType;
+  created_at: string;
+};
+type AuditRecordRow = { id: string; action: string; payload: unknown; created_at: string };
 
 export const defaultRules: RiskRule[] = [
   {
@@ -103,21 +135,56 @@ export class PostgresConfigStore {
   }
 
   async listApiKeys(tenantId: string): Promise<ApiKeyMetadata[]> {
-    const { rows } = await this.db.query<any>('SELECT id, label, role, created_at, expires_at, revoked_at FROM api_keys WHERE tenant_id = $1 ORDER BY created_at DESC', [tenantId]);
-    return rows.map((row: any) => ({ id: row.id, label: row.label ?? undefined, role: row.role, createdAt: row.created_at, expiresAt: row.expires_at ?? undefined, revokedAt: row.revoked_at ?? undefined }));
+    const { rows } = await this.db.query<ApiKeyMetadataRow>(
+      'SELECT id, label, role, created_at, expires_at, revoked_at FROM api_keys WHERE tenant_id = $1 ORDER BY created_at DESC',
+      [tenantId],
+    );
+    return rows.map((row) => ({
+      id: row.id,
+      label: row.label ?? undefined,
+      role: row.role,
+      createdAt: row.created_at,
+      expiresAt: row.expires_at ?? undefined,
+      revokedAt: row.revoked_at ?? undefined,
+    }));
   }
 
-  async createApiKey(tenantId: string, label: string, role: ApiKeyRole, expiresAt: string | undefined, actor: string): Promise<{ key: string; metadata: ApiKeyMetadata }> {
+  async createApiKey(
+    tenantId: string,
+    label: string,
+    role: ApiKeyRole,
+    expiresAt: string | undefined,
+    actor: string,
+  ): Promise<{ key: string; metadata: ApiKeyMetadata }> {
     const key = `rg_live_${randomBytes(24).toString('base64url')}`;
-    const { rows } = await this.db.query<any>('INSERT INTO api_keys (tenant_id, key_hash, role, label, expires_at) VALUES ($1, $2, $3, $4, $5) RETURNING id, label, role, created_at, expires_at, revoked_at', [tenantId, hashApiKey(key), role, label, expiresAt ?? null]);
+    const { rows } = await this.db.query<ApiKeyMetadataRow>(
+      'INSERT INTO api_keys (tenant_id, key_hash, role, label, expires_at) VALUES ($1, $2, $3, $4, $5) RETURNING id, label, role, created_at, expires_at, revoked_at',
+      [tenantId, hashApiKey(key), role, label, expiresAt ?? null],
+    );
     const row = rows[0];
-    const metadata = { id: row.id, label: row.label ?? undefined, role: row.role, createdAt: row.created_at, expiresAt: row.expires_at ?? undefined, revokedAt: row.revoked_at ?? undefined };
-    await this.audit(tenantId, actor, 'api_key_created', { id: metadata.id, label, role, expiresAt });
+    if (!row) throw new Error('API key creation did not return metadata');
+    const metadata = {
+      id: row.id,
+      label: row.label ?? undefined,
+      role: row.role,
+      createdAt: row.created_at,
+      expiresAt: row.expires_at ?? undefined,
+      revokedAt: row.revoked_at ?? undefined,
+    };
+    await this.audit(tenantId, actor, 'api_key_created', {
+      id: metadata.id,
+      label,
+      role,
+      expiresAt,
+    });
     return { key, metadata };
   }
 
   async revokeApiKey(tenantId: string, id: string, actor: string): Promise<boolean> {
-    const { rows } = await this.db.query<{ id: string }>('UPDATE api_keys SET revoked_at = NOW() WHERE tenant_id = $1 AND id = $2 AND revoked_at IS NULL RETURNING id', [tenantId, id]);
+    const { rows } = await this.db.query<{ id: string }>(
+      'UPDATE api_keys SET revoked_at = NOW() WHERE tenant_id = $1 AND id = $2 AND revoked_at IS NULL RETURNING id',
+      [tenantId, id],
+    );
     if (rows[0]) await this.audit(tenantId, actor, 'api_key_revoked', { id });
     return Boolean(rows[0]);
   }
@@ -226,19 +293,38 @@ export class PostgresConfigStore {
   }
 
   async listRiskListEntries(tenantId: string, kind?: RiskListKind): Promise<RiskListEntry[]> {
-    const { rows } = await this.db.query<any>(`SELECT id, kind, subject_type, created_at FROM risk_list_entries WHERE tenant_id = $1${kind ? ' AND kind = $2' : ''} ORDER BY created_at DESC`, kind ? [tenantId, kind] : [tenantId]);
-    return rows.map((row: any) => ({ id: row.id, kind: row.kind, subjectType: row.subject_type, createdAt: row.created_at }));
+    const { rows } = await this.db.query<RiskListEntryRow>(
+      `SELECT id, kind, subject_type, created_at FROM risk_list_entries WHERE tenant_id = $1${kind ? ' AND kind = $2' : ''} ORDER BY created_at DESC`,
+      kind ? [tenantId, kind] : [tenantId],
+    );
+    return rows.map((row) => ({
+      id: row.id,
+      kind: row.kind,
+      subjectType: row.subject_type,
+      createdAt: row.created_at,
+    }));
   }
 
   async removeRiskListEntry(tenantId: string, id: string, actor: string): Promise<boolean> {
-    const { rows } = await this.db.query<{ id: string }>('DELETE FROM risk_list_entries WHERE tenant_id = $1 AND id = $2 RETURNING id', [tenantId, id]);
+    const { rows } = await this.db.query<{ id: string }>(
+      'DELETE FROM risk_list_entries WHERE tenant_id = $1 AND id = $2 RETURNING id',
+      [tenantId, id],
+    );
     if (rows[0]) await this.audit(tenantId, actor, 'risk_list_entry_removed', { id });
     return Boolean(rows[0]);
   }
 
   async listAuditRecords(tenantId: string, limit: number, before?: string): Promise<AuditRecord[]> {
-    const { rows } = await this.db.query<any>(`SELECT id, action, payload, created_at FROM audit_records WHERE tenant_id = $1${before ? ' AND created_at < $2' : ''} ORDER BY created_at DESC LIMIT ${limit}`, before ? [tenantId, before] : [tenantId]);
-    return rows.map((row: any) => ({ id: row.id, action: row.action, payload: row.payload, createdAt: row.created_at }));
+    const { rows } = await this.db.query<AuditRecordRow>(
+      `SELECT id, action, payload, created_at FROM audit_records WHERE tenant_id = $1${before ? ' AND created_at < $2' : ''} ORDER BY created_at DESC LIMIT ${limit}`,
+      before ? [tenantId, before] : [tenantId],
+    );
+    return rows.map((row) => ({
+      id: row.id,
+      action: row.action,
+      payload: row.payload,
+      createdAt: row.created_at,
+    }));
   }
 
   async matchRiskList(

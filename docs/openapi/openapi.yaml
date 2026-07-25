@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Risk Gateway API
-  version: 0.1.0
+  version: 0.3.0
 paths:
   /v1/risk/evaluate:
     post:
@@ -22,6 +22,63 @@ paths:
     get: { summary: Liveness probe, responses: { '200': { description: Healthy } } }
   /ready:
     get: { summary: Readiness probe, responses: { '200': { description: Ready } } }
+  /metrics:
+    get: { summary: Prometheus metrics, responses: { '200': { description: Metrics } } }
+  /v1/tenants/{tenantId}/decisions:
+    get:
+      {
+        summary: Search privacy-safe decisions,
+        security: [{ ApiKeyAuth: [] }],
+        responses: { '200': { description: Decisions } },
+      }
+  /v1/tenants/{tenantId}/analytics/summary:
+    get:
+      {
+        summary: Decision aggregates,
+        security: [{ ApiKeyAuth: [] }],
+        responses: { '200': { description: Summary } },
+      }
+  /v1/tenants/{tenantId}/review-queue:
+    get:
+      {
+        summary: Unreviewed challenge and block decisions,
+        security: [{ ApiKeyAuth: [] }],
+        responses: { '200': { description: Review queue } },
+      }
+  /v1/tenants/{tenantId}/audit-records:
+    get:
+      {
+        summary: Tenant audit records,
+        security: [{ ApiKeyAuth: [] }],
+        responses: { '200': { description: Audit records } },
+      }
+  /v1/tenants/{tenantId}/risk-lists:
+    get:
+      {
+        summary: List risk-list entries,
+        security: [{ ApiKeyAuth: [] }],
+        responses: { '200': { description: Risk-list entries } },
+      }
+  /v1/tenants/{tenantId}/api-keys:
+    get:
+      {
+        summary: List API-key metadata,
+        security: [{ ApiKeyAuth: [] }],
+        responses: { '200': { description: API-key metadata } },
+      }
+    post:
+      {
+        summary: Create an API key,
+        security: [{ ApiKeyAuth: [] }],
+        responses: { '201': { description: Key returned once } },
+      }
+  /v1/tenants/{tenantId}/api-keys/{id}:
+    delete:
+      {
+        summary: Revoke an API key,
+        security: [{ ApiKeyAuth: [] }],
+        responses: { '204': { description: Key revoked } },
+      }
 components:
   securitySchemes:
     ApiKeyAuth: { type: apiKey, in: header, name: x-api-key }

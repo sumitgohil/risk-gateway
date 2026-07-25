@@ -61,7 +61,8 @@ export function buildServer(dependencies: ServerDependencies) {
   const app = Fastify({ logger: true });
   const metrics = createMetrics();
   app.addHook('onResponse', async (request, reply) => {
-    if (request.url.startsWith('/v1/tenants/')) metrics.recordManagement(request.routeOptions.url ?? 'tenant_api', reply.statusCode);
+    if (request.url.startsWith('/v1/tenants/'))
+      metrics.recordManagement(request.routeOptions.url ?? 'tenant_api', reply.statusCode);
   });
   app.get('/health', async () => ({ status: 'ok' }));
   app.get('/ready', async () => ({ status: 'ready' }));
@@ -135,17 +136,25 @@ export function buildServer(dependencies: ServerDependencies) {
     const tenantId = (request.params as { tenantId: string }).tenantId;
     if (!(await authorize(request, tenantId, 'viewer')))
       return reply.code(403).send({ error: 'forbidden' });
-    if (!dependencies.investigations) return reply.code(503).send({ error: 'analytics_unavailable' });
+    if (!dependencies.investigations)
+      return reply.code(503).send({ error: 'analytics_unavailable' });
     const query = request.query as Record<string, string | undefined>;
     const limit = Math.min(Math.max(Number(query.limit ?? 50), 1), 100);
     const hash = dependencies.identifierHash ?? ((value: string) => value);
     return dependencies.investigations.search({
-      tenantId, limit, cursor: query.cursor, from: query.from, to: query.to,
-      decision: query.decision, ruleVersion: query.ruleVersion,
+      tenantId,
+      limit,
+      cursor: query.cursor,
+      from: query.from,
+      to: query.to,
+      decision: query.decision,
+      ruleVersion: query.ruleVersion,
       degraded: query.degraded === undefined ? undefined : query.degraded === 'true',
       identifierHashes: {
-        ipHash: query.ip && hash(query.ip), accountIdHash: query.accountId && hash(query.accountId),
-        visitorIdHash: query.visitorId && hash(query.visitorId), requestIdHash: query.requestId && hash(query.requestId),
+        ipHash: query.ip && hash(query.ip),
+        accountIdHash: query.accountId && hash(query.accountId),
+        visitorIdHash: query.visitorId && hash(query.visitorId),
+        requestIdHash: query.requestId && hash(query.requestId),
       },
     });
   });
@@ -153,26 +162,39 @@ export function buildServer(dependencies: ServerDependencies) {
     const tenantId = (request.params as { tenantId: string }).tenantId;
     if (!(await authorize(request, tenantId, 'viewer')))
       return reply.code(403).send({ error: 'forbidden' });
-    if (!dependencies.investigations) return reply.code(503).send({ error: 'analytics_unavailable' });
+    if (!dependencies.investigations)
+      return reply.code(503).send({ error: 'analytics_unavailable' });
     const query = request.query as { from?: string; to?: string; bucket?: 'hour' | 'day' };
     if (query.bucket && !['hour', 'day'].includes(query.bucket))
       return reply.code(400).send({ error: 'invalid_bucket' });
-    return dependencies.investigations.summary({ tenantId, from: query.from, to: query.to, bucket: query.bucket ?? 'day' });
+    return dependencies.investigations.summary({
+      tenantId,
+      from: query.from,
+      to: query.to,
+      bucket: query.bucket ?? 'day',
+    });
   });
   app.get('/v1/tenants/:tenantId/review-queue', async (request, reply) => {
     const tenantId = (request.params as { tenantId: string }).tenantId;
     if (!(await authorize(request, tenantId, 'viewer')))
       return reply.code(403).send({ error: 'forbidden' });
-    if (!dependencies.investigations) return reply.code(503).send({ error: 'analytics_unavailable' });
+    if (!dependencies.investigations)
+      return reply.code(503).send({ error: 'analytics_unavailable' });
     const query = request.query as { minRiskScore?: string; limit?: string };
     const minimum = Number(query.minRiskScore ?? 50);
     const [events, reviews] = await Promise.all([
-      dependencies.investigations.search({ tenantId, limit: Math.min(Number(query.limit ?? 50), 100) }),
+      dependencies.investigations.search({
+        tenantId,
+        limit: Math.min(Number(query.limit ?? 50), 100),
+      }),
       dependencies.configStore.listReviews(tenantId),
     ]);
     const reviewed = new Set(reviews.map((review) => review.decisionId));
-    return events.items.filter((event) =>
-      !reviewed.has(event.decisionId) && ['challenge', 'block'].includes(event.decision) && event.riskScore >= minimum,
+    return events.items.filter(
+      (event) =>
+        !reviewed.has(event.decisionId) &&
+        ['challenge', 'block'].includes(event.decision) &&
+        event.riskScore >= minimum,
     );
   });
   app.get('/v1/tenants/:tenantId/rule-versions', async (request, reply) => {
@@ -186,7 +208,11 @@ export function buildServer(dependencies: ServerDependencies) {
     if (!(await authorize(request, tenantId, 'viewer')))
       return reply.code(403).send({ error: 'forbidden' });
     const query = request.query as { limit?: string; before?: string };
-    return dependencies.configStore.listAuditRecords(tenantId, Math.min(Number(query.limit ?? 50), 100), query.before);
+    return dependencies.configStore.listAuditRecords(
+      tenantId,
+      Math.min(Number(query.limit ?? 50), 100),
+      query.before,
+    );
   });
   app.post('/v1/tenants/:tenantId/rule-versions', async (request, reply) => {
     const tenantId = (request.params as { tenantId: string }).tenantId;
@@ -277,14 +303,21 @@ export function buildServer(dependencies: ServerDependencies) {
     if (!(await authorize(request, tenantId, 'viewer')))
       return reply.code(403).send({ error: 'forbidden' });
     const kind = (request.query as { kind?: RiskListKind }).kind;
-    if (kind && !['allow', 'block'].includes(kind)) return reply.code(400).send({ error: 'invalid_kind' });
+    if (kind && !['allow', 'block'].includes(kind))
+      return reply.code(400).send({ error: 'invalid_kind' });
     return dependencies.configStore.listRiskListEntries(tenantId, kind);
   });
   app.delete('/v1/tenants/:tenantId/risk-lists/:id', async (request, reply) => {
     const params = request.params as { tenantId: string; id: string };
     const principal = await authorize(request, params.tenantId, 'admin');
     if (!principal) return reply.code(403).send({ error: 'forbidden' });
-    if (!(await dependencies.configStore.removeRiskListEntry(params.tenantId, params.id, principal.role)))
+    if (
+      !(await dependencies.configStore.removeRiskListEntry(
+        params.tenantId,
+        params.id,
+        principal.role,
+      ))
+    )
       return reply.code(404).send({ error: 'risk_list_entry_not_found' });
     return reply.code(204).send();
   });
@@ -298,9 +331,24 @@ export function buildServer(dependencies: ServerDependencies) {
     const tenantId = (request.params as { tenantId: string }).tenantId;
     const principal = await authorize(request, tenantId, 'admin');
     const body = request.body as { label?: string; role?: ApiKeyRole; expiresAt?: string };
-    if (!principal || !body?.label || !body.role || !['viewer', 'analyst', 'admin'].includes(body.role))
+    if (
+      !principal ||
+      !body?.label ||
+      !body.role ||
+      !['viewer', 'analyst', 'admin'].includes(body.role)
+    )
       return reply.code(400).send({ error: 'invalid_api_key' });
-    return reply.code(201).send(await dependencies.configStore.createApiKey(tenantId, body.label, body.role, body.expiresAt, principal.role));
+    return reply
+      .code(201)
+      .send(
+        await dependencies.configStore.createApiKey(
+          tenantId,
+          body.label,
+          body.role,
+          body.expiresAt,
+          principal.role,
+        ),
+      );
   });
   app.delete('/v1/tenants/:tenantId/api-keys/:id', async (request, reply) => {
     const params = request.params as { tenantId: string; id: string };

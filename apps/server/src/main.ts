@@ -1,6 +1,9 @@
 import { createClient } from 'redis';
 import { Pool } from 'pg';
-import { createClickHouseInvestigationStore, createClickHouseWriter } from '@risk-gateway/clickhouse';
+import {
+  createClickHouseInvestigationStore,
+  createClickHouseWriter,
+} from '@risk-gateway/clickhouse';
 import { PostgresConfigStore } from '@risk-gateway/config';
 import { createRedisFeatureStore } from '@risk-gateway/redis';
 import { buildServer, hmacIdentifier } from './server.js';

@@ -4,7 +4,7 @@ An open-source TypeScript toolkit for explainable, real-time API abuse decisions
 
 ## Why it exists
 
-Risk Gateway is a portfolio-grade reference implementation of a developer-focused fraud and API-abuse service. It emphasizes low-latency decisions, replay safety, failure-aware integrations, privacy-safe analytics, and operationally useful evidence.
+Risk Gateway is a developer-focused, self-hosted fraud and API-abuse service. It emphasizes low-latency decisions, replay safety, failure-aware integrations, privacy-safe analytics, and operational evidence.
 
 ```text
 Application / SDK ──> Core engine ──> Redis signals ──> decision
@@ -70,7 +70,7 @@ Use an `x-api-key` header with `POST /v1/risk/evaluate`.
 }
 ```
 
-See [the OpenAPI contract](docs/openapi/openapi.yaml) and [the roadmap](docs/ROADMAP.md).
+See [the OpenAPI contract](docs/openapi/openapi.yaml), [the migration guide](docs/MIGRATIONS.md), and [the changelog](CHANGELOG.md).
 
 ## Privacy and security
 

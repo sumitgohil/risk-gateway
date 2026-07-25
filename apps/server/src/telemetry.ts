@@ -3,7 +3,9 @@ import { NodeSDK } from '@opentelemetry/sdk-node';
 
 let telemetry: NodeSDK | undefined;
 
-export async function initializeTelemetry(endpoint = process.env.OTEL_EXPORTER_OTLP_ENDPOINT): Promise<void> {
+export async function initializeTelemetry(
+  endpoint = process.env.OTEL_EXPORTER_OTLP_ENDPOINT,
+): Promise<void> {
   if (!endpoint) return;
   telemetry = new NodeSDK({ instrumentations: [getNodeAutoInstrumentations()] });
   await telemetry.start();
