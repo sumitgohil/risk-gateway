@@ -64,6 +64,14 @@ export interface RiskListEntry {
   subjectType: RiskSubjectType;
   createdAt: string;
 }
+export type WebhookEvent = 'decision.blocked' | 'decision.degraded' | 'review.created';
+export interface WebhookEndpoint {
+  id: string;
+  url: string;
+  events: WebhookEvent[];
+  enabled: boolean;
+  createdAt: string;
+}
 
 type ConfigRow = { tenant_id: string; version: string; rules: RiskRule[] };
 type ApiKeyRow = { key_hash: string; tenant_id: string; role: ApiKeyRole };
@@ -374,6 +382,71 @@ export class PostgresConfigStore {
       payload: row.payload,
       createdAt: row.created_at,
     }));
+  }
+
+  async listWebhooks(tenantId: string): Promise<WebhookEndpoint[]> {
+    const { rows } = await this.db.query<{
+      id: string;
+      url: string;
+      events: WebhookEvent[];
+      enabled: boolean;
+      created_at: string;
+    }>(
+      'SELECT id, url, events, enabled, created_at FROM webhook_endpoints WHERE tenant_id = $1 ORDER BY created_at DESC',
+      [tenantId],
+    );
+    return rows.map((row) => ({
+      id: row.id,
+      url: row.url,
+      events: row.events,
+      enabled: row.enabled,
+      createdAt: row.created_at,
+    }));
+  }
+
+  async createWebhook(
+    tenantId: string,
+    url: string,
+    secret: string,
+    events: WebhookEvent[],
+    actor: string,
+  ): Promise<WebhookEndpoint> {
+    const { rows } = await this.db.query<{
+      id: string;
+      url: string;
+      events: WebhookEvent[];
+      enabled: boolean;
+      created_at: string;
+    }>(
+      'INSERT INTO webhook_endpoints (tenant_id, url, secret, events) VALUES ($1, $2, $3, $4) RETURNING id, url, events, enabled, created_at',
+      [tenantId, url, secret, JSON.stringify(events)],
+    );
+    const row = rows[0];
+    if (!row) throw new Error('Webhook creation did not return metadata');
+    const result = {
+      id: row.id,
+      url: row.url,
+      events: row.events,
+      enabled: row.enabled,
+      createdAt: row.created_at,
+    };
+    await this.audit(tenantId, actor, 'webhook_created', { id: row.id, events });
+    return result;
+  }
+
+  async setWebhookEnabled(
+    tenantId: string,
+    id: string,
+    enabled: boolean,
+    actor: string,
+  ): Promise<boolean> {
+    const { rows } = await this.db.query<{ id: string }>(
+      'UPDATE webhook_endpoints SET enabled = $3 WHERE tenant_id = $1 AND id = $2 RETURNING id',
+      [tenantId, id, enabled],
+    );
+    if (rows[0])
+      await this.audit(tenantId, actor, enabled ? 'webhook_enabled' : 'webhook_disabled', { id });
+    return Boolean(rows[0]);
   }
 
   async matchRiskList(

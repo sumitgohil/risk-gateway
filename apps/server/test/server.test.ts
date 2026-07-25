@@ -32,6 +32,15 @@ const configStore = {
   ruleVersion: async () => undefined,
   setRollout: async () => undefined,
   clearRollout: async () => undefined,
+  listWebhooks: async () => [],
+  createWebhook: async () => ({
+    id: 'hook-1',
+    url: 'https://example.com/hooks',
+    events: [],
+    enabled: true,
+    createdAt: 'now',
+  }),
+  setWebhookEnabled: async () => true,
 };
 const featureStore = { collect: async () => ({ 'ip.login_attempt.1m': 3 }) };
 

@@ -17,6 +17,7 @@ import type {
   RiskSubjectType,
   ReviewOutcome,
   TenantDecisionPolicy,
+  WebhookEvent,
 } from '@risk-gateway/config';
 import type { RiskRule } from '@risk-gateway/core';
 import type { InvestigationStore } from '@risk-gateway/clickhouse';
@@ -54,6 +55,9 @@ export interface ServerDependencies {
     | 'ruleVersion'
     | 'setRollout'
     | 'clearRollout'
+    | 'listWebhooks'
+    | 'createWebhook'
+    | 'setWebhookEnabled'
   >;
   featureStore: FeatureStore;
   analytics?: AnalyticsWriter;
@@ -257,6 +261,63 @@ export function buildServer(dependencies: ServerDependencies) {
     if (!principal) return reply.code(403).send({ error: 'forbidden' });
     await dependencies.configStore.clearRollout(tenantId, principal.role);
     return reply.code(204).send();
+  });
+  app.get('/v1/tenants/:tenantId/webhooks', async (request, reply) => {
+    const tenantId = (request.params as { tenantId: string }).tenantId;
+    if (!(await authorize(request, tenantId, 'viewer')))
+      return reply.code(403).send({ error: 'forbidden' });
+    return dependencies.configStore.listWebhooks(tenantId);
+  });
+  app.post('/v1/tenants/:tenantId/webhooks', async (request, reply) => {
+    const tenantId = (request.params as { tenantId: string }).tenantId;
+    const principal = await authorize(request, tenantId, 'admin');
+    const body = request.body as { url?: string; secret?: string; events?: string[] };
+    const supported = ['decision.blocked', 'decision.degraded', 'review.created'];
+    try {
+      const destination = body?.url && new URL(body.url);
+      if (
+        !principal ||
+        !destination ||
+        destination.protocol !== 'https:' ||
+        /(^localhost$|^127\.|^10\.|^192\.168\.|^172\.(1[6-9]|2\d|3[0-1])\.)/.test(
+          destination.hostname,
+        ) ||
+        !body.secret ||
+        !body.events?.length ||
+        body.events.some((event) => !supported.includes(event))
+      )
+        return reply.code(400).send({ error: 'invalid_webhook' });
+      return reply
+        .code(201)
+        .send(
+          await dependencies.configStore.createWebhook(
+            tenantId,
+            destination.toString(),
+            body.secret,
+            body.events as WebhookEvent[],
+            principal.role,
+          ),
+        );
+    } catch {
+      return reply.code(400).send({ error: 'invalid_webhook' });
+    }
+  });
+  app.patch('/v1/tenants/:tenantId/webhooks/:id', async (request, reply) => {
+    const params = request.params as { tenantId: string; id: string };
+    const principal = await authorize(request, params.tenantId, 'admin');
+    const enabled = (request.body as { enabled?: boolean })?.enabled;
+    if (!principal || typeof enabled !== 'boolean')
+      return reply.code(400).send({ error: 'invalid_webhook' });
+    if (
+      !(await dependencies.configStore.setWebhookEnabled(
+        params.tenantId,
+        params.id,
+        enabled,
+        principal.role,
+      ))
+    )
+      return reply.code(404).send({ error: 'webhook_not_found' });
+    return { id: params.id, enabled };
   });
   app.get('/v1/tenants/:tenantId/audit-records', async (request, reply) => {
     const tenantId = (request.params as { tenantId: string }).tenantId;
