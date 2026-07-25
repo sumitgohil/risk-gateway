@@ -1,0 +1,13 @@
+groups:
+  - name: risk-gateway
+    rules:
+      - alert: RiskGatewayDegradedDecisions
+        expr: sum(rate(risk_gateway_decisions_total{degraded="true"}[5m])) > 0
+        for: 5m
+        labels: { severity: warning }
+        annotations: { summary: "Risk Gateway is issuing degraded decisions" }
+      - alert: RiskGatewayHighLatency
+        expr: histogram_quantile(0.95, sum(rate(risk_gateway_evaluation_duration_ms_bucket[5m])) by (le)) > 50
+        for: 10m
+        labels: { severity: warning }
+        annotations: { summary: "Risk Gateway p95 latency exceeds 50ms" }

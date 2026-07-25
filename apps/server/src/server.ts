@@ -60,6 +60,9 @@ export interface ServerDependencies {
 export function buildServer(dependencies: ServerDependencies) {
   const app = Fastify({ logger: true });
   const metrics = createMetrics();
+  app.addHook('onResponse', async (request, reply) => {
+    if (request.url.startsWith('/v1/tenants/')) metrics.recordManagement(request.routeOptions.url ?? 'tenant_api', reply.statusCode);
+  });
   app.get('/health', async () => ({ status: 'ok' }));
   app.get('/ready', async () => ({ status: 'ready' }));
   app.get('/metrics', async (_request, reply) => {

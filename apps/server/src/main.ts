@@ -4,6 +4,9 @@ import { createClickHouseInvestigationStore, createClickHouseWriter } from '@ris
 import { PostgresConfigStore } from '@risk-gateway/config';
 import { createRedisFeatureStore } from '@risk-gateway/redis';
 import { buildServer, hmacIdentifier } from './server.js';
+import { initializeTelemetry } from './telemetry.js';
+
+await initializeTelemetry();
 
 const redis = createClient({ url: process.env.REDIS_URL });
 await redis.connect();
