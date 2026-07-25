@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Risk Gateway API
-  version: 0.3.0
+  version: 0.4.0
 paths:
   /v1/risk/evaluate:
     post:
@@ -18,6 +18,11 @@ paths:
         '400': { description: Invalid event }
         '401': { description: Invalid API key }
         '403': { description: API key and tenant mismatch }
+        '429':
+          {
+            description: Per-key rate limit exceeded,
+            headers: { Retry-After: { schema: { type: integer } } },
+          }
   /health:
     get: { summary: Liveness probe, responses: { '200': { description: Healthy } } }
   /ready:
@@ -73,12 +78,59 @@ paths:
         responses: { '201': { description: Key returned once } },
       }
   /v1/tenants/{tenantId}/api-keys/{id}:
+    patch:
+      summary: Update API-key expiry or rate limit (admin)
+      security: [{ ApiKeyAuth: [] }]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/ApiKeyUpdate' } } }
+      responses:
+        {
+          '200':
+            {
+              description: Secret-free metadata,
+              content:
+                { application/json: { schema: { $ref: '#/components/schemas/ApiKeyMetadata' } } },
+            },
+          '403': { description: Admin role required },
+          '404': { description: Key not found },
+        }
     delete:
       {
         summary: Revoke an API key,
         security: [{ ApiKeyAuth: [] }],
         responses: { '204': { description: Key revoked } },
       }
+  /v1/tenants/{tenantId}/webhooks:
+    get:
+      summary: List webhook endpoints (viewer; secrets are never returned)
+      security: [{ ApiKeyAuth: [] }]
+      responses: { '200': { description: Endpoints } }
+    post:
+      summary: Create HTTPS webhook endpoint (admin)
+      security: [{ ApiKeyAuth: [] }]
+      responses:
+        {
+          '201': { description: Endpoint metadata },
+          '400': { description: Public HTTPS endpoint and supported event required },
+        }
+  /v1/tenants/{tenantId}/webhooks/{id}:
+    patch:
+      summary: Enable or disable endpoint (admin)
+      security: [{ ApiKeyAuth: [] }]
+      responses:
+        { '200': { description: Updated endpoint }, '403': { description: Admin role required } }
+  /v1/tenants/{tenantId}/webhook-deliveries:
+    get:
+      summary: List webhook delivery history (viewer)
+      security: [{ ApiKeyAuth: [] }]
+      responses: { '200': { description: Delivery attempts, without endpoint secrets } }
+  /v1/tenants/{tenantId}/webhook-deliveries/{id}/retry:
+    post:
+      summary: Retry a webhook delivery immediately (admin)
+      security: [{ ApiKeyAuth: [] }]
+      responses:
+        { '200': { description: Delivery requeued }, '404': { description: Delivery not found } }
 components:
   securitySchemes:
     ApiKeyAuth: { type: apiKey, in: header, name: x-api-key }
@@ -94,3 +146,26 @@ components:
         accountId: { type: string }
         visitorId: { type: string }
         outcome: { type: string, enum: [success, failure] }
+    ApiKeyUpdate:
+      type: object
+      properties:
+        expiresAt: { type: [string, 'null'], format: date-time }
+        rateLimitPerMinute: { type: [integer, 'null'], minimum: 1 }
+      example: { rateLimitPerMinute: 120, expiresAt: '2026-12-31T00:00:00Z' }
+    ApiKeyMetadata:
+      type: object
+      required: [id, role, createdAt, rotationDue]
+      properties:
+        id: { type: string }
+        role: { type: string, enum: [viewer, analyst, admin] }
+        rateLimitPerMinute: { type: integer }
+        lastUsedAt: { type: string, format: date-time }
+        rotationDue: { type: boolean }
+    WebhookDelivery:
+      type: object
+      properties:
+        id: { type: string }
+        eventId: { type: string, format: uuid }
+        eventType: { type: string, enum: [decision.blocked, decision.degraded, review.created] }
+        status: { type: string, enum: [pending, processing, delivered, failed] }
+        attempts: { type: integer }

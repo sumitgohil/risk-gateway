@@ -22,6 +22,7 @@ services:
       - ./db/migrations/007_rule_rollouts.sql:/docker-entrypoint-initdb.d/007_rule_rollouts.sql:ro
       - ./db/migrations/008_webhooks.sql:/docker-entrypoint-initdb.d/008_webhooks.sql:ro
       - ./db/migrations/009_key_governance.sql:/docker-entrypoint-initdb.d/009_key_governance.sql:ro
+      - ./db/migrations/010_delivery_worker.sql:/docker-entrypoint-initdb.d/010_delivery_worker.sql:ro
       - ./db/seeds/001_demo.sql:/docker-entrypoint-initdb.d/002_demo.sql:ro
     healthcheck:
       test: ['CMD-SHELL', 'pg_isready -U risk_gateway -d risk_gateway']
@@ -37,6 +38,7 @@ services:
       CLICKHOUSE_PASSWORD: risk_gateway
     volumes:
       - ./db/clickhouse/001_risk_decisions.sql:/docker-entrypoint-initdb.d/001_risk_decisions.sql:ro
+      - ./db/clickhouse/003_rollout_shadow.sql:/docker-entrypoint-initdb.d/003_rollout_shadow.sql:ro
     healthcheck:
       test:
         [
@@ -83,5 +85,13 @@ services:
     command: run /scripts/k6-smoke.js
     environment:
       BASE_URL: http://server:3000
+    depends_on:
+      server: { condition: service_healthy }
+
+  admin:
+    build:
+      context: .
+      dockerfile: apps/admin/Dockerfile
+    ports: ['8080:80']
     depends_on:
       server: { condition: service_healthy }

@@ -1,0 +1,65 @@
+:root {
+  font: 16px system-ui;
+  color: #172033;
+  background: #f4f7fb;
+}
+body {
+  margin: 0;
+}
+main {
+  max-width: 1100px;
+  margin: 2rem auto;
+  padding: 0 1rem;
+}
+header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin: 1rem 0;
+}
+button {
+  border: 0;
+  border-radius: 6px;
+  padding: 0.6rem 0.9rem;
+  cursor: pointer;
+}
+button.active,
+button[type='submit'] {
+  background: #155eef;
+  color: #fff;
+}
+section,
+form {
+  background: #fff;
+  padding: 1.25rem;
+  border-radius: 8px;
+  box-shadow: 0 1px 3px #0001;
+}
+pre {
+  overflow: auto;
+  white-space: pre-wrap;
+}
+label {
+  display: block;
+  margin: 0.75rem 0;
+}
+input {
+  display: block;
+  width: 100%;
+  max-width: 420px;
+  padding: 0.55rem;
+  margin-top: 0.25rem;
+  box-sizing: border-box;
+}
+.login {
+  max-width: 460px;
+  margin-top: 10vh;
+}
+.error {
+  color: #b42318;
+}

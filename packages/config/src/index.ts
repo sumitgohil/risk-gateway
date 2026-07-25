@@ -18,6 +18,7 @@ export interface Principal {
   keyId: string;
   tenantId: string;
   role: ApiKeyRole;
+  rateLimitPerMinute?: number;
 }
 export interface RuleVersion {
   version: string;
@@ -78,7 +79,13 @@ export interface WebhookEndpoint {
 }
 
 type ConfigRow = { tenant_id: string; version: string; rules: RiskRule[] };
-type ApiKeyRow = { id: string; key_hash: string; tenant_id: string; role: ApiKeyRole };
+type ApiKeyRow = {
+  id: string;
+  key_hash: string;
+  tenant_id: string;
+  role: ApiKeyRole;
+  rate_limit_per_minute: number | null;
+};
 type ApiKeyMetadataRow = {
   id: string;
   label: string | null;
@@ -141,7 +148,7 @@ export class PostgresConfigStore {
   async authenticate(apiKey: string): Promise<Principal | undefined> {
     const hash = hashApiKey(apiKey);
     const { rows } = await this.db.query<ApiKeyRow>(
-      'SELECT id, key_hash, tenant_id, role FROM api_keys WHERE key_hash = $1 AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > NOW())',
+      'SELECT id, key_hash, tenant_id, role, rate_limit_per_minute FROM api_keys WHERE key_hash = $1 AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > NOW())',
       [hash],
     );
     const record = rows[0];
@@ -149,7 +156,12 @@ export class PostgresConfigStore {
     const expected = Buffer.from(record.key_hash, 'hex');
     const supplied = Buffer.from(hash, 'hex');
     return expected.length === supplied.length && timingSafeEqual(expected, supplied)
-      ? { keyId: record.id, tenantId: record.tenant_id, role: record.role }
+      ? {
+          keyId: record.id,
+          tenantId: record.tenant_id,
+          role: record.role,
+          rateLimitPerMinute: record.rate_limit_per_minute ?? undefined,
+        }
       : undefined;
   }
 
@@ -220,6 +232,47 @@ export class PostgresConfigStore {
     );
     if (rows[0]) await this.audit(tenantId, actor, 'api_key_revoked', { id });
     return Boolean(rows[0]);
+  }
+
+  async updateApiKey(
+    tenantId: string,
+    id: string,
+    changes: { expiresAt?: string | null; rateLimitPerMinute?: number | null },
+    actor: string,
+  ): Promise<ApiKeyMetadata | undefined> {
+    const { rows } = await this.db.query<ApiKeyMetadataRow>(
+      `UPDATE api_keys SET expires_at = CASE WHEN $3 THEN $4 ELSE expires_at END,
+       rate_limit_per_minute = CASE WHEN $5 THEN $6 ELSE rate_limit_per_minute END
+       WHERE tenant_id = $1 AND id = $2
+       RETURNING id, label, role, created_at, expires_at, revoked_at, last_used_at, rate_limit_per_minute`,
+      [
+        tenantId,
+        id,
+        changes.expiresAt !== undefined,
+        changes.expiresAt ?? null,
+        changes.rateLimitPerMinute !== undefined,
+        changes.rateLimitPerMinute ?? null,
+      ],
+    );
+    const row = rows[0];
+    if (!row) return undefined;
+    const metadata: ApiKeyMetadata = {
+      id: row.id,
+      label: row.label ?? undefined,
+      role: row.role,
+      createdAt: row.created_at,
+      expiresAt: row.expires_at ?? undefined,
+      revokedAt: row.revoked_at ?? undefined,
+      lastUsedAt: row.last_used_at ?? undefined,
+      rateLimitPerMinute: row.rate_limit_per_minute ?? undefined,
+      rotationDue: Date.now() - new Date(row.created_at).getTime() >= 90 * 24 * 60 * 60 * 1000,
+    };
+    await this.audit(tenantId, actor, 'api_key_updated', {
+      id,
+      expiresAt: changes.expiresAt,
+      rateLimitPerMinute: changes.rateLimitPerMinute,
+    });
+    return metadata;
   }
 
   async activeConfig(tenantId: string): Promise<TenantConfig | undefined> {

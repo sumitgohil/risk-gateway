@@ -5,9 +5,10 @@ import {
   createClickHouseWriter,
 } from '@risk-gateway/clickhouse';
 import { PostgresConfigStore } from '@risk-gateway/config';
-import { createRedisFeatureStore } from '@risk-gateway/redis';
+import { createApiKeyRateLimiter, createRedisFeatureStore } from '@risk-gateway/redis';
 import { buildServer, hmacIdentifier } from './server.js';
 import { initializeTelemetry } from './telemetry.js';
+import { PostgresWebhookDeliveryStore, processWebhookDelivery } from './webhooks.js';
 
 await initializeTelemetry();
 
@@ -35,5 +36,25 @@ const app = buildServer({
     password: process.env.CLICKHOUSE_PASSWORD,
   }),
   identifierHash: hmacIdentifier(secret),
+  rateLimiter: createApiKeyRateLimiter(redis),
+  deliveries: new PostgresWebhookDeliveryStore(pool),
 });
+const deliveryStore = new PostgresWebhookDeliveryStore(pool);
+let deliveryRunning = false;
+const runDeliveryWorker = async () => {
+  if (deliveryRunning) return;
+  deliveryRunning = true;
+  try {
+    // Drain a bounded batch so an outage never starves the HTTP event loop.
+    for (let i = 0; i < 25; i += 1) {
+      if (!(await processWebhookDelivery(deliveryStore))) break;
+    }
+  } catch (error) {
+    app.log.warn({ error }, 'webhook_delivery_worker_failed');
+  } finally {
+    deliveryRunning = false;
+  }
+};
+setInterval(() => void runDeliveryWorker(), 1_000).unref();
+void runDeliveryWorker();
 await app.listen({ port: Number(process.env.SERVER_PORT ?? 3000), host: '0.0.0.0' });

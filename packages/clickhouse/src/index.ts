@@ -17,6 +17,9 @@ export interface DecisionEvent {
   evaluationMs: number;
   degraded: boolean;
   dependencyFailures: string[];
+  shadowDecision?: string;
+  shadowRiskScore?: number;
+  shadowRuleVersion?: string;
 }
 
 export interface ClickHouseWriterOptions {
@@ -54,6 +57,9 @@ export function createDecisionEvent(
     evaluationMs: decision.evaluationMs,
     degraded: decision.degraded,
     dependencyFailures: decision.dependencyFailures,
+    shadowDecision: decision.shadow?.decision,
+    shadowRiskScore: decision.shadow?.riskScore,
+    shadowRuleVersion: decision.shadow?.ruleVersion,
   };
 }
 
@@ -149,7 +155,10 @@ export function createClickHouseInvestigationStore(
       if (input.from) clauses.push(`occurredAt >= parseDateTime64BestEffort('${input.from}')`);
       if (input.to) clauses.push(`occurredAt <= parseDateTime64BestEffort('${input.to}')`);
       return query(
-        `SELECT ${bucket} AS bucket, decision, degraded, count() AS count FROM risk_decision_events WHERE ${clauses.join(' AND ')} GROUP BY bucket, decision, degraded ORDER BY bucket DESC`,
+        `SELECT ${bucket} AS bucket, decision, ruleVersion, shadowRuleVersion, degraded, count() AS count,
+          countIf(shadowDecision != '' AND shadowDecision != decision) AS shadowDivergence
+         FROM risk_decision_events WHERE ${clauses.join(' AND ')}
+         GROUP BY bucket, decision, ruleVersion, shadowRuleVersion, degraded ORDER BY bucket DESC`,
       );
     },
   };

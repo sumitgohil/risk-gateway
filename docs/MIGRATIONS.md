@@ -1,5 +1,9 @@
 # Migration guide
 
+## 0.4.0
+
+Apply PostgreSQL migrations in lexical order through `010_delivery_worker.sql`; it adds durable webhook delivery state and endpoint/event idempotency. Apply ClickHouse `003_rollout_shadow.sql` after the decision table migration to enable rollout/shadow divergence summaries.
+
 ## 0.3.0
 
 Apply PostgreSQL migration `006_key_lifecycle.sql` before deploying the server. It adds API-key labels, expiry, and last-used metadata.

@@ -4,6 +4,8 @@
 
 Decision analytics persist HMAC identifiers only; raw IP, account, visitor, and request values remain in the live evaluation path. Events expire after 90 days. Tenant API keys are stored as hashes, returned only once on creation, and may be revoked or allowed to expire. OTLP is disabled unless `OTEL_EXPORTER_OTLP_ENDPOINT` is configured.
 
+Webhook secrets are accepted only when creating an endpoint, are never selected by management APIs, and must not be included in logs. Delivery workers use short HTTPS requests and stable event IDs; recipients must deduplicate because retries are at-least-once. API-key limits are bucketed by both tenant and authenticated key ID. The admin UI retains credentials in sessionStorage only and has no server-side session.
+
 ## Assets
 
 Tenant API keys, request metadata, rule configurations, decisions, and identifier-derived risk signals.
