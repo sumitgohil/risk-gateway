@@ -19,6 +19,12 @@ const configStore = {
   matchRiskList: async () => undefined,
   addReview: async () => undefined,
   listReviews: async () => [],
+  listAuditRecords: async () => [],
+  listRiskListEntries: async () => [],
+  removeRiskListEntry: async () => false,
+  listApiKeys: async () => [],
+  createApiKey: async () => ({ key: 'rg_live_test', metadata: { id: 'key-1', role: 'viewer' as const, createdAt: 'now' } }),
+  revokeApiKey: async () => true,
 };
 const featureStore = { collect: async () => ({ 'ip.login_attempt.1m': 3 }) };
 
