@@ -26,7 +26,7 @@ export interface RedisCommands {
   set(key: string, value: string, options: { NX: true; PX: number }): Promise<string | null>;
   sAdd(key: string, member: string): Promise<number>;
   sCard(key: string): Promise<number>;
-  pExpire(key: string, milliseconds: number): Promise<number>;
+  pExpire(key: string, milliseconds: number): Promise<number | boolean>;
 }
 
 export interface RedisFeatureStoreOptions {
