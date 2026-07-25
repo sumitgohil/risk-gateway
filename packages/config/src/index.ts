@@ -133,8 +133,9 @@ export class PostgresConfigStore {
   }
 
   async setShadowVersion(tenantId: string, version: string, actor: string): Promise<void> {
+    await this.db.query('UPDATE rule_versions SET shadow = false WHERE tenant_id = $1', [tenantId]);
     await this.db.query(
-      'UPDATE rule_versions SET shadow = CASE WHEN version = $2 THEN true ELSE false END WHERE tenant_id = $1',
+      'UPDATE rule_versions SET shadow = true WHERE tenant_id = $1 AND version = $2',
       [tenantId, version],
     );
     await this.audit(tenantId, actor, 'rule_version_shadowed', { version });
@@ -146,8 +147,9 @@ export class PostgresConfigStore {
     actor: string,
     action = 'rule_version_activated',
   ): Promise<void> {
+    await this.db.query('UPDATE rule_versions SET active = false WHERE tenant_id = $1', [tenantId]);
     await this.db.query(
-      'UPDATE rule_versions SET active = CASE WHEN version = $2 THEN true ELSE false END WHERE tenant_id = $1',
+      'UPDATE rule_versions SET active = true WHERE tenant_id = $1 AND version = $2',
       [tenantId, version],
     );
     await this.audit(tenantId, actor, action, { version });

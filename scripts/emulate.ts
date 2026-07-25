@@ -20,7 +20,10 @@ interface EvaluationResult {
 async function request(path: string, method: string, body?: unknown) {
   return fetch(`http://localhost:3000${path}`, {
     method,
-    headers: { 'content-type': 'application/json', 'x-api-key': 'demo-api-key' },
+    headers:
+      body === undefined
+        ? { 'x-api-key': 'demo-api-key' }
+        : { 'content-type': 'application/json', 'x-api-key': 'demo-api-key' },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
 }
