@@ -21,7 +21,11 @@ import type { RiskRule } from '@risk-gateway/core';
 import type { InvestigationStore } from '@risk-gateway/clickhouse';
 import { RedisFeatureStoreError } from '@risk-gateway/redis';
 import type { ApiKeyRateLimiter } from '@risk-gateway/redis';
-import { deriveWebhookSecret, type DeliveryHistory } from './webhooks.js';
+import {
+  deriveWebhookSecret,
+  validateWebhookDestination,
+  type DeliveryHistory,
+} from './webhooks.js';
 import { createMetrics } from './metrics.js';
 import {
   apiKeyBodySchema,
@@ -435,16 +439,8 @@ export function buildServer(dependencies: ServerDependencies) {
     const principal = await authorize(request, tenantId, 'admin');
     const supported = ['decision.blocked', 'decision.degraded', 'review.created'];
     try {
-      const destination = new URL(body.value.url);
-      if (
-        !principal ||
-        !destination ||
-        destination.protocol !== 'https:' ||
-        /(^localhost$|^127\.|^10\.|^192\.168\.|^172\.(1[6-9]|2\d|3[0-1])\.)/.test(
-          destination.hostname,
-        ) ||
-        body.value.events.some((event) => !supported.includes(event))
-      )
+      const destination = await validateWebhookDestination(body.value.url);
+      if (!principal || body.value.events.some((event) => !supported.includes(event)))
         return invalid(reply);
       const endpoint = await dependencies.configStore.createWebhook(
         tenantId,
