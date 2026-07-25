@@ -11,20 +11,19 @@ import { buildServer, hmacIdentifier } from './server.js';
 import { initializeTelemetry } from './telemetry.js';
 import { PostgresWebhookDeliveryStore, processWebhookDelivery } from './webhooks.js';
 import { PostgresDecisionOutbox, processDecisionOutbox } from './outbox.js';
+import { readEnvironment } from './environment.js';
 
+const environment = readEnvironment(process.env);
 await initializeTelemetry();
 
-const redis = createClient({ url: process.env.REDIS_URL });
+const redis = createClient({ url: environment.REDIS_URL });
 await redis.connect();
-const pool = new Pool({ connectionString: process.env.DATABASE_URL });
-const secret = process.env.IP_HASH_SECRET;
-if (!secret) throw new Error('IP_HASH_SECRET must be set');
-const rolloutHashSecret = process.env.ROLLOUT_HASH_SECRET;
-if (!rolloutHashSecret) throw new Error('ROLLOUT_HASH_SECRET must be set');
-const webhookSigningSecret = process.env.WEBHOOK_SIGNING_SECRET;
-if (!webhookSigningSecret) throw new Error('WEBHOOK_SIGNING_SECRET must be set');
+const pool = new Pool({ connectionString: environment.DATABASE_URL });
+const secret = environment.IP_HASH_SECRET;
+const rolloutHashSecret = environment.ROLLOUT_HASH_SECRET;
+const webhookSigningSecret = environment.WEBHOOK_SIGNING_SECRET;
 const analyticsWriter = createClickHouseWriter({
-  url: process.env.CLICKHOUSE_URL ?? 'http://localhost:8123',
+  url: environment.CLICKHOUSE_URL,
   ipHashSecret: secret,
   username: process.env.CLICKHOUSE_USER,
   password: process.env.CLICKHOUSE_PASSWORD,
@@ -41,7 +40,7 @@ const app = buildServer({
       decisionOutbox.enqueue(createDecisionEvent(event, decision, secret)),
   },
   investigations: createClickHouseInvestigationStore({
-    url: process.env.CLICKHOUSE_URL ?? 'http://localhost:8123',
+    url: environment.CLICKHOUSE_URL,
     ipHashSecret: secret,
     username: process.env.CLICKHOUSE_USER,
     password: process.env.CLICKHOUSE_PASSWORD,
@@ -49,6 +48,7 @@ const app = buildServer({
   identifierHash: hmacIdentifier(secret),
   rolloutHashSecret,
   webhookSigningSecret,
+  metrics: { exposure: environment.METRICS_EXPOSURE, token: environment.METRICS_AUTH_TOKEN },
   rateLimiter: createApiKeyRateLimiter(redis),
   deliveries: new PostgresWebhookDeliveryStore(pool),
 });
