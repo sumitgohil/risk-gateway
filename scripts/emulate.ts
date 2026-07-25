@@ -77,8 +77,8 @@ async function main() {
     results.push(replay);
     if (replay.status !== 200 || replay.decision !== 'block')
       throw new Error('expected replay to block');
-    const { stdout, stderr } = await compose('--profile', 'load', 'run', '--rm', 'k6');
-    await writeReport(results, `${stdout}\n${stderr}`);
+    const { stdout } = await compose('--profile', 'load', 'run', '--rm', 'k6');
+    await writeReport(results, stdout);
     console.log('Emulation passed: allow, velocity block, replay block, and k6 smoke test.');
   } finally {
     await compose('down', '--volumes', '--remove-orphans');
