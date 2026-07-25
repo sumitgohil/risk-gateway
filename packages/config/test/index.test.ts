@@ -6,12 +6,17 @@ describe('PostgresConfigStore', () => {
     const db: SqlClient = {
       query: async (sql) => {
         if (sql.includes('api_keys'))
-          return { rows: [{ key_hash: hashApiKey('secret'), tenant_id: 'acme' }] };
+          return {
+            rows: [{ key_hash: hashApiKey('secret'), tenant_id: 'acme', role: 'admin' as const }],
+          };
         return { rows: [{ tenant_id: 'acme', version: 'seed-v1', rules: defaultRules }] };
       },
     };
     const store = new PostgresConfigStore(db);
-    await expect(store.authenticate('secret')).resolves.toBe('acme');
+    await expect(store.authenticate('secret')).resolves.toEqual({
+      tenantId: 'acme',
+      role: 'admin',
+    });
     await expect(store.activeConfig('acme')).resolves.toMatchObject({
       ruleVersion: 'seed-v1',
       rules: defaultRules,

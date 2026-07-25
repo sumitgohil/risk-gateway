@@ -1,5 +1,5 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
-import type { RiskRule } from '@risk-gateway/core';
+import { validateRiskRules, type RiskRule } from '@risk-gateway/core';
 
 export interface QueryResult<Row> {
   rows: Row[];
@@ -13,9 +13,21 @@ export interface TenantConfig {
   ruleVersion: string;
   rules: RiskRule[];
 }
+export type ApiKeyRole = 'viewer' | 'analyst' | 'admin';
+export interface Principal {
+  tenantId: string;
+  role: ApiKeyRole;
+}
+export interface RuleVersion {
+  version: string;
+  rules: RiskRule[];
+  active: boolean;
+  shadow: boolean;
+  createdAt?: string;
+}
 
 type ConfigRow = { tenant_id: string; version: string; rules: RiskRule[] };
-type ApiKeyRow = { key_hash: string; tenant_id: string };
+type ApiKeyRow = { key_hash: string; tenant_id: string; role: ApiKeyRole };
 
 export const defaultRules: RiskRule[] = [
   {
@@ -58,10 +70,10 @@ export function hashApiKey(apiKey: string): string {
 export class PostgresConfigStore {
   constructor(private readonly db: SqlClient) {}
 
-  async authenticate(apiKey: string): Promise<string | undefined> {
+  async authenticate(apiKey: string): Promise<Principal | undefined> {
     const hash = hashApiKey(apiKey);
     const { rows } = await this.db.query<ApiKeyRow>(
-      'SELECT key_hash, tenant_id FROM api_keys WHERE key_hash = $1 AND revoked_at IS NULL',
+      'SELECT key_hash, tenant_id, role FROM api_keys WHERE key_hash = $1 AND revoked_at IS NULL',
       [hash],
     );
     const record = rows[0];
@@ -69,7 +81,7 @@ export class PostgresConfigStore {
     const expected = Buffer.from(record.key_hash, 'hex');
     const supplied = Buffer.from(hash, 'hex');
     return expected.length === supplied.length && timingSafeEqual(expected, supplied)
-      ? record.tenant_id
+      ? { tenantId: record.tenant_id, role: record.role }
       : undefined;
   }
 
@@ -82,5 +94,55 @@ export class PostgresConfigStore {
     );
     const row = rows[0];
     return row && { tenantId: row.tenant_id, ruleVersion: row.version, rules: row.rules };
+  }
+
+  async listRuleVersions(tenantId: string): Promise<RuleVersion[]> {
+    const { rows } = await this.db.query<RuleVersion & { created_at: string }>(
+      'SELECT version, rules, active, shadow, created_at FROM rule_versions WHERE tenant_id = $1 ORDER BY created_at DESC',
+      [tenantId],
+    );
+    return rows.map(({ created_at: createdAt, ...version }) => ({ ...version, createdAt }));
+  }
+
+  async createRuleVersion(
+    tenantId: string,
+    version: string,
+    rules: RiskRule[],
+    actor: string,
+  ): Promise<void> {
+    validateRiskRules(rules);
+    await this.db.query(
+      'INSERT INTO rule_versions (tenant_id, version, rules, active, shadow, created_by) VALUES ($1, $2, $3, false, false, $4)',
+      [tenantId, version, JSON.stringify(rules), actor],
+    );
+    await this.audit(tenantId, actor, 'rule_version_created', { version });
+  }
+
+  async setShadowVersion(tenantId: string, version: string, actor: string): Promise<void> {
+    await this.db.query(
+      'UPDATE rule_versions SET shadow = CASE WHEN version = $2 THEN true ELSE false END WHERE tenant_id = $1',
+      [tenantId, version],
+    );
+    await this.audit(tenantId, actor, 'rule_version_shadowed', { version });
+  }
+
+  async activateRuleVersion(
+    tenantId: string,
+    version: string,
+    actor: string,
+    action = 'rule_version_activated',
+  ): Promise<void> {
+    await this.db.query(
+      'UPDATE rule_versions SET active = CASE WHEN version = $2 THEN true ELSE false END WHERE tenant_id = $1',
+      [tenantId, version],
+    );
+    await this.audit(tenantId, actor, action, { version });
+  }
+
+  async audit(tenantId: string, actor: string, action: string, payload: unknown): Promise<void> {
+    await this.db.query(
+      'INSERT INTO audit_records (tenant_id, action, payload) VALUES ($1, $2, $3)',
+      [tenantId, `${actor}:${action}`, JSON.stringify(payload)],
+    );
   }
 }
