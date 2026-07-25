@@ -1,0 +1,154 @@
+import { z } from 'zod';
+
+export const riskEventSchema = z.object({
+  tenantId: z.string().min(1),
+  eventType: z.string().min(1),
+  requestId: z.string().min(1),
+  ip: z.string().min(1),
+  accountId: z.string().min(1).optional(),
+  visitorId: z.string().min(1).optional(),
+  outcome: z.enum(['success', 'failure']).optional(),
+});
+
+export type RiskEvent = z.infer<typeof riskEventSchema>;
+export type RiskAction = 'allow' | 'monitor' | 'challenge' | 'block';
+export type RiskFeatures = Record<string, number | boolean>;
+
+export interface FeatureStore {
+  collect(event: RiskEvent): Promise<RiskFeatures>;
+}
+
+export interface RiskRule {
+  id: string;
+  when: string;
+  score: number;
+  reason?: string;
+  action?: Exclude<RiskAction, 'allow'>;
+  enabled?: boolean;
+}
+
+export interface RuleMatch {
+  ruleId: string;
+  reason: string;
+  score: number;
+  feature: string;
+  observed: number | boolean | undefined;
+}
+
+export interface RiskDecision {
+  decision: RiskAction;
+  riskScore: number;
+  reasons: string[];
+  matchedRules: RuleMatch[];
+  features: RiskFeatures;
+  evaluationMs: number;
+  ruleVersion: string;
+  shadow?: Omit<RiskDecision, 'shadow'>;
+}
+
+export interface RiskEngineOptions {
+  featureStore: FeatureStore;
+  rules: RiskRule[];
+  ruleVersion?: string;
+  shadowRules?: RiskRule[];
+  thresholds?: { challenge: number; block: number };
+}
+
+const expression = /^([a-zA-Z][\w.]*)\s*(>=|<=|>|<|==)\s*(\d+(?:\.\d+)?)$/;
+
+function matchesRule(rule: RiskRule, features: RiskFeatures): RuleMatch | undefined {
+  const parsed = expression.exec(rule.when);
+  if (!parsed) throw new Error(`Invalid rule expression for ${rule.id}: ${rule.when}`);
+
+  const feature = parsed[1];
+  const operator = parsed[2];
+  const rawExpected = parsed[3];
+  if (!feature || !operator || !rawExpected)
+    throw new Error(`Invalid rule expression for ${rule.id}: ${rule.when}`);
+  const observed = features[feature];
+  const expected = Number(rawExpected);
+  const actual = typeof observed === 'boolean' ? Number(observed) : observed;
+  if (typeof actual !== 'number') return undefined;
+
+  const matched =
+    (operator === '>' && actual > expected) ||
+    (operator === '>=' && actual >= expected) ||
+    (operator === '<' && actual < expected) ||
+    (operator === '<=' && actual <= expected) ||
+    (operator === '==' && actual === expected);
+
+  return matched
+    ? { ruleId: rule.id, reason: rule.reason ?? rule.id, score: rule.score, feature, observed }
+    : undefined;
+}
+
+function evaluateRules(
+  rules: RiskRule[],
+  features: RiskFeatures,
+  ruleVersion: string,
+  evaluationMs: number,
+  thresholds: Required<NonNullable<RiskEngineOptions['thresholds']>>,
+): Omit<RiskDecision, 'shadow'> {
+  const matchedRules = rules
+    .filter((rule) => rule.enabled !== false)
+    .map((rule) => matchesRule(rule, features))
+    .filter((match): match is RuleMatch => Boolean(match));
+  const riskScore = Math.min(
+    100,
+    matchedRules.reduce((total, match) => total + match.score, 0),
+  );
+  const forcedAction = rules.find(
+    (rule) => matchedRules.some((match) => match.ruleId === rule.id) && rule.action,
+  )?.action;
+  const decision =
+    forcedAction ??
+    (riskScore >= thresholds.block
+      ? 'block'
+      : riskScore >= thresholds.challenge
+        ? 'challenge'
+        : 'allow');
+
+  return {
+    decision,
+    riskScore,
+    reasons: matchedRules.map((match) => match.reason),
+    matchedRules,
+    features,
+    evaluationMs,
+    ruleVersion,
+  };
+}
+
+export function createRiskEngine(options: RiskEngineOptions) {
+  const thresholds = { challenge: 50, block: 80, ...options.thresholds };
+  if (thresholds.challenge >= thresholds.block)
+    throw new Error('challenge threshold must be lower than block threshold');
+  for (const rule of [...options.rules, ...(options.shadowRules ?? [])]) matchesRule(rule, {});
+
+  return {
+    async evaluate(input: RiskEvent): Promise<RiskDecision> {
+      const event = riskEventSchema.parse(input);
+      const startedAt = performance.now();
+      const features = await options.featureStore.collect(event);
+      const evaluationMs = Number((performance.now() - startedAt).toFixed(3));
+      const decision = evaluateRules(
+        options.rules,
+        features,
+        options.ruleVersion ?? 'seed-v1',
+        evaluationMs,
+        thresholds,
+      );
+      if (!options.shadowRules) return decision;
+      return {
+        ...decision,
+        shadow: evaluateRules(
+          options.shadowRules,
+          features,
+          `${options.ruleVersion ?? 'seed-v1'}-shadow`,
+          evaluationMs,
+          thresholds,
+        ),
+      };
+    },
+  };
+}
