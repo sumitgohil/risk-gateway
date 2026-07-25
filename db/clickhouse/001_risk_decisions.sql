@@ -14,4 +14,4 @@ CREATE TABLE IF NOT EXISTS risk_decisions (
 )
 ENGINE = MergeTree
 ORDER BY (tenantId, occurredAt, requestId)
-TTL occurredAt + INTERVAL 30 DAY;
+TTL toDateTime(occurredAt) + INTERVAL 30 DAY;

@@ -24,10 +24,18 @@ services:
 
   clickhouse:
     image: clickhouse/clickhouse-server:24.12-alpine
+    environment:
+      CLICKHOUSE_DB: default
+      CLICKHOUSE_USER: risk_gateway
+      CLICKHOUSE_PASSWORD: risk_gateway
     volumes:
       - ./db/clickhouse/001_risk_decisions.sql:/docker-entrypoint-initdb.d/001_risk_decisions.sql:ro
     healthcheck:
-      test: ['CMD-SHELL', 'wget -q --spider http://localhost:8123/ping']
+      test:
+        [
+          'CMD-SHELL',
+          "clickhouse-client --user risk_gateway --password risk_gateway --query 'SELECT 1'",
+        ]
       interval: 3s
       timeout: 3s
       retries: 10
@@ -38,6 +46,8 @@ services:
       REDIS_URL: redis://redis:6379
       DATABASE_URL: postgres://risk_gateway:risk_gateway@postgres:5432/risk_gateway
       CLICKHOUSE_URL: http://clickhouse:8123
+      CLICKHOUSE_USER: risk_gateway
+      CLICKHOUSE_PASSWORD: risk_gateway
       IP_HASH_SECRET: local-development-secret
       SERVER_PORT: 3000
     ports:

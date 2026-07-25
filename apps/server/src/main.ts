@@ -19,6 +19,8 @@ const app = buildServer({
   analytics: createClickHouseWriter({
     url: process.env.CLICKHOUSE_URL ?? 'http://localhost:8123',
     ipHashSecret: secret,
+    username: process.env.CLICKHOUSE_USER,
+    password: process.env.CLICKHOUSE_PASSWORD,
   }),
 });
 await app.listen({ port: Number(process.env.SERVER_PORT ?? 3000), host: '0.0.0.0' });
