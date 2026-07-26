@@ -13,6 +13,7 @@ export default defineConfig({
       title: 'Risk Gateway',
       description: 'Developer documentation for Risk Gateway.',
       defaultLocale: 'root',
+      customCss: ['./src/styles/labs.css'],
       sidebar: [
         {
           label: 'Introduction',
@@ -35,6 +36,7 @@ export default defineConfig({
             { label: 'Signals and Redis', slug: 'signals' },
             { label: 'Lists and policies', slug: 'governance' },
             { label: 'Interactive Playground', slug: 'playground' },
+            { label: 'Scenario Tester', slug: 'scenario-tester' },
           ],
         },
         {

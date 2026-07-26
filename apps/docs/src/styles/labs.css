@@ -1,0 +1,17 @@
+@layer starlight.user {
+  /* Interactive tools use Starlight's header, but intentionally opt out of its article frame. */
+  body:has(.risk-lab, .scenario-lab) main > .content-panel:first-of-type {
+    display: none;
+  }
+
+  body:has(.risk-lab, .scenario-lab) main > .content-panel > .sl-container {
+    margin-inline: auto;
+    max-width: min(100% - 2rem, 1440px);
+  }
+
+  @media (min-width: 72rem) {
+    body:has(.risk-lab, .scenario-lab) main > .content-panel > .sl-container {
+      max-width: min(100% - 4rem, 1440px);
+    }
+  }
+}
