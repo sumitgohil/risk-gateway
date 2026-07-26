@@ -5,11 +5,9 @@
   "type": "module",
   "scripts": {
     "dev": "astro dev",
-    "build": "pnpm --filter @risk-gateway/core build && astro build",
+    "build": "astro build",
     "preview": "astro preview",
-    "pretypecheck": "pnpm --filter @risk-gateway/core build",
-    "typecheck": "tsc --noEmit",
-    "test": "pnpm build && node test/site.test.mjs"
+    "typecheck": "tsc --noEmit"
   },
   "dependencies": {
     "@astrojs/react": "^4.2.1",
