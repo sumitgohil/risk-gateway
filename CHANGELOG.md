@@ -3,7 +3,7 @@
 ## 0.4.0
 
 - Adds durable signed webhook delivery, per-key token-bucket limits, and the internal admin console.
-- Adds deployable ECS/Fargate Terraform resources and release validation guidance.
+- Adds deployable ECS/Fargate Terraform resources and release validation.
 
 ## 0.3.0
 
