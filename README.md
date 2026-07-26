@@ -222,7 +222,6 @@ infra/terraform/  AWS ECS deployment scaffolding
 
 GitHub Actions validates pull requests targeting `main` and every push to `main`. It runs formatting, linting, type checks, unit and example tests, docs build, OpenAPI guard, package verification, Terraform validation, Docker emulation, and both k6 validation scenarios. Emulation reports are attached to the workflow run. Documentation Pages deploys from `main`.
 
-
 ## Security, privacy, and operations
 
 - Read [SECURITY.md](./SECURITY.md) before reporting a vulnerability. Do not post sensitive reports in public issues.
