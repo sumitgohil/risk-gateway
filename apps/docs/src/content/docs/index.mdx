@@ -9,15 +9,20 @@ Risk Gateway is a self-hosted TypeScript service and SDK for making explainable 
 
 It is designed for teams that need to answer two questions for every request: **what should happen now?** and **why did that happen?** Every result includes a score, action, matched rules, observed signals, a rule version, and a decision ID.
 
-## Try the interactive playground
+## Explore the interactive labs
 
-Test rule expression syntax, AST parsing, and JSON context payloads live in your browser.
+Test individual rule expressions or walk through complete decision sequences live in your browser.
 
 <CardGrid>
   <LinkCard
     title="Interactive Rule Playground"
     description="Write a rule expression and test it against a JSON context in your browser."
     href="./playground/"
+  />
+  <LinkCard
+    title="Scenario Tester"
+    description="Step through replay, velocity, and Redis-degradation decision flows."
+    href="./scenario-tester/"
   />
   <LinkCard
     title="5-minute quickstart"

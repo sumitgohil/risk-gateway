@@ -1,19 +1,10 @@
 ---
 title: Rule playground
 description: Test a rule expression against feature signals and a JSON payload in the browser.
+template: splash
+tableOfContents: false
 ---
 
 import { Playground } from '../../components/Playground';
 
-Use this playground to validate syntax, inspect the parsed AST, and see whether an expression matches a supplied context. It runs the exported `@risk-gateway/core` expression evaluator in the browser; it does not contact an API or persist any values.
-
 <Playground client:only="react" />
-
-## Using the input
-
-- Put Redis-derived signals at the top level, for example `"ip.login_attempt.1m": 12`.
-- Put application-defined values inside `payload`, for example `"payload": { "country": "RU" }`.
-- Use single-quoted strings in expressions. The JSON context itself uses standard double-quoted JSON strings.
-- Select a preset to start from a known scenario, then edit the expression and context together.
-
-The result is an expression match only. Risk scores, thresholds, list overrides, key limits, and dependency-failure handling are applied by the full risk engine and server, not by this teaching tool.
