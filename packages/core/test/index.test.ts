@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { createRiskEngine, evaluateRiskExpression, type FeatureStore } from '../src/index.js';
-import { evaluateRiskExpression as evaluateBrowserExpression } from '../src/expression.js';
+import {
+  evaluateRiskExpression as evaluateBrowserExpression,
+  inspectRiskExpression,
+} from '../src/expression.js';
 
 const event = {
   tenantId: 'acme',
@@ -126,5 +129,39 @@ describe('createRiskEngine', () => {
       expect(evaluateBrowserExpression(source, context)).toEqual(
         evaluateRiskExpression(source, context),
       );
+  });
+
+  it('returns a canonical comparison trace for browser-based explainability', () => {
+    const context = {
+      features: { 'ip.loginAttempts.1m': 12 },
+      payload: { country: 'RU' },
+    };
+    const inspected = inspectRiskExpression(
+      "ip.loginAttempts.1m > 10 AND payload.country IN ('RU', 'CN')",
+      context,
+    );
+
+    expect(inspected.matched).toBe(
+      evaluateBrowserExpression(
+        "ip.loginAttempts.1m > 10 AND payload.country IN ('RU', 'CN')",
+        context,
+      ).matched,
+    );
+    expect(inspected.trace).toEqual([
+      {
+        path: 'ip.loginAttempts.1m',
+        operator: '>',
+        observed: 12,
+        expected: 10,
+        matched: true,
+      },
+      {
+        path: 'payload.country',
+        operator: 'IN',
+        observed: 'RU',
+        expected: ['RU', 'CN'],
+        matched: true,
+      },
+    ]);
   });
 });

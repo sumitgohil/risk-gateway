@@ -5,7 +5,7 @@ export interface ExpressionContext {
   payload?: Record<string, unknown>;
 }
 type Literal = Exclude<ExpressionValue, string[]>;
-type ComparisonOperator =
+export type ComparisonOperator =
   '==' | '!=' | '>' | '>=' | '<' | '<=' | 'IN' | 'NOT IN' | 'CONTAINS' | 'REGEX';
 export type ExpressionNode =
   | {
@@ -18,6 +18,15 @@ export type ExpressionNode =
   | { kind: 'not'; value: ExpressionNode };
 type ValueNode = { kind: 'path'; value: string } | { kind: 'literal'; value: Literal };
 type Token = { value: string; offset: number };
+
+/** A comparison observed while inspecting a rule expression. */
+export interface ExpressionTraceStep {
+  path: string;
+  operator: ComparisonOperator;
+  observed: ExpressionValue | undefined;
+  expected: ExpressionValue | Literal[] | undefined;
+  matched: boolean;
+}
 
 function tokenize(source: string): Token[] {
   if (source.length > 2_048) throw new Error('Rule expression exceeds 2048 characters');
@@ -231,10 +240,50 @@ function evaluate(node: ExpressionNode, context: ExpressionContext): boolean {
     Array.isArray(node.right) ? node.right : resolve(node.right, context),
   );
 }
+
+function collectTrace(
+  node: ExpressionNode,
+  context: ExpressionContext,
+  trace: ExpressionTraceStep[],
+): void {
+  if (node.kind === 'logical') {
+    collectTrace(node.left, context, trace);
+    collectTrace(node.right, context, trace);
+    return;
+  }
+  if (node.kind === 'not') {
+    collectTrace(node.value, context, trace);
+    return;
+  }
+
+  const observed = resolve(node.left, context);
+  const expected = Array.isArray(node.right) ? node.right : resolve(node.right, context);
+  trace.push({
+    path: node.left.kind === 'path' ? node.left.value : 'literal',
+    operator: node.operator,
+    observed,
+    expected,
+    matched: compare(node.operator, observed, expected),
+  });
+}
 export function evaluateRiskExpression(
   source: string,
   context: ExpressionContext,
 ): { ast: ExpressionNode; matched: boolean } {
   const ast = parseRiskExpression(source);
   return { ast, matched: evaluate(ast, context) };
+}
+
+/**
+ * Evaluates a rule with the same semantics as the engine and returns a
+ * comparison-level explanation suitable for a user interface.
+ */
+export function inspectRiskExpression(
+  source: string,
+  context: ExpressionContext,
+): { ast: ExpressionNode; matched: boolean; trace: ExpressionTraceStep[] } {
+  const ast = parseRiskExpression(source);
+  const trace: ExpressionTraceStep[] = [];
+  collectTrace(ast, context, trace);
+  return { ast, matched: evaluate(ast, context), trace };
 }
