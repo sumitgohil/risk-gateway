@@ -222,11 +222,6 @@ infra/terraform/  AWS ECS deployment scaffolding
 
 GitHub Actions validates pull requests targeting `main` and every push to `main`. It runs formatting, linting, type checks, unit and example tests, docs build, OpenAPI guard, package verification, Terraform validation, Docker emulation, and both k6 validation scenarios. Emulation reports are attached to the workflow run. Documentation Pages deploys from `main`.
 
-### Publishing packages
-
-The **Publish npm packages** workflow is manual by design. It reruns the release checks before publishing the five public `@risk-gateway/*` packages with npm provenance.
-
-Before its first use, configure an `NPM_TOKEN` repository secret with permission to publish to the `@risk-gateway` scope, then run the workflow with `confirm` set to `publish`. The server and applications are intentionally not published as npm packages.
 
 ## Security, privacy, and operations
 
