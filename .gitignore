@@ -19,6 +19,12 @@ apps/docs/.astro/
 *.pem
 *.key
 
+# Terraform local state and provider cache (the dependency lockfile is committed)
+infra/terraform/.terraform/
+infra/terraform/*.tfstate
+infra/terraform/*.tfstate.*
+infra/terraform/*.tfplan
+
 # Local services and Docker volumes
 .data/
 data/
