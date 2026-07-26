@@ -1,0 +1,50 @@
+name: Publish npm packages
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: Type publish to release the package versions in this commit.
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: npm-publish
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: inputs.confirm == 'publish'
+    runs-on: ubuntu-latest
+    environment: npm-production
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: pnpm
+          registry-url: https://registry.npmjs.org
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm format:check
+      - run: pnpm lint
+      - run: pnpm typecheck
+      - run: pnpm test
+      - run: pnpm build
+      - run: pnpm openapi:check
+      - run: pnpm pack:check
+      - name: Publish public packages
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          pnpm --filter @risk-gateway/core publish --access public --no-git-checks --provenance
+          pnpm --filter @risk-gateway/redis publish --access public --no-git-checks --provenance
+          pnpm --filter @risk-gateway/config publish --access public --no-git-checks --provenance
+          pnpm --filter @risk-gateway/clickhouse publish --access public --no-git-checks --provenance
+          pnpm --filter @risk-gateway/fastify publish --access public --no-git-checks --provenance

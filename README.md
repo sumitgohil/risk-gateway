@@ -12,6 +12,8 @@
   <img src="https://img.shields.io/badge/TypeScript-5.7-3178C6?logo=typescript&logoColor=white" alt="TypeScript 5.7" />
   <img src="https://img.shields.io/badge/Node.js-20%2B-339933?logo=node.js&logoColor=white" alt="Node.js 20 or later" />
   <img src="https://img.shields.io/badge/pnpm-9-F69220?logo=pnpm&logoColor=white" alt="pnpm 9" />
+  <img src="https://img.shields.io/badge/CI-GitHub_Actions-2088FF?logo=githubactions&logoColor=white" alt="GitHub Actions CI" />
+  <img src="https://img.shields.io/badge/OpenAPI-3.1-6BA539?logo=openapiinitiative&logoColor=white" alt="OpenAPI 3.1" />
   <img src="https://img.shields.io/badge/license-Apache--2.0-0F766E" alt="Apache-2.0 license" />
   <img src="https://img.shields.io/badge/self--hosted-Docker-2496ED?logo=docker&logoColor=white" alt="Docker self-hosted" />
 </p>
@@ -213,11 +215,18 @@ infra/terraform/  AWS ECS deployment scaffolding
 | `pnpm typecheck`        | Workspace TypeScript builds and type checks         |
 | `pnpm test`             | Unit, example, server, and documentation tests      |
 | `pnpm test:integration` | Docker-backed integration coverage where configured |
-| `pnpm emulate`          | End-to-end Compose emulation and k6 smoke test      |
+| `pnpm emulate`          | End-to-end Compose emulation and k6 validation      |
 | `pnpm pack:check`       | Package archive contents                            |
+| `pnpm openapi:check`    | Required OpenAPI contract entries and YAML style    |
 | `pnpm terraform:check`  | Terraform formatting and validation                 |
 
-GitHub Actions runs the relevant quality checks for changes to the repository. Package versions are publish-ready, but packages are not published automatically.
+GitHub Actions validates pull requests targeting `main` and every push to `main`. It runs formatting, linting, type checks, unit and example tests, docs build, OpenAPI guard, package verification, Terraform validation, Docker emulation, and both k6 validation scenarios. Emulation reports are attached to the workflow run. Documentation Pages deploys from `main`.
+
+### Publishing packages
+
+The **Publish npm packages** workflow is manual by design. It reruns the release checks before publishing the five public `@risk-gateway/*` packages with npm provenance.
+
+Before its first use, configure an `NPM_TOKEN` repository secret with permission to publish to the `@risk-gateway` scope, then run the workflow with `confirm` set to `publish`. The server and applications are intentionally not published as npm packages.
 
 ## Security, privacy, and operations
 
