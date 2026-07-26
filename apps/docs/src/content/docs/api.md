@@ -1,31 +1,39 @@
 ---
 title: REST API Reference
-description: Complete endpoint specification for evaluation, rule control plane, risk lists, API keys, webhooks, and analytics.
+description: Complete endpoint specification matching the apps/server Fastify REST API implementation.
 ---
 
-The Risk Gateway HTTP server provides a RESTful API for real-time risk evaluations and tenant control-plane operations.
+The Risk Gateway HTTP server (`apps/server`) exposes a RESTful API for real-time risk evaluations, control-plane management, and investigation queries.
 
-All management and evaluation endpoints require authentication via an `x-api-key` header unless otherwise specified.
-
----
-
-## 🔑 Authentication & Headers
-
-| Header          |  Required   | Description                                                         |
-| :-------------- | :---------: | :------------------------------------------------------------------ |
-| `x-api-key`     |   **Yes**   | Tenant API key (e.g. `rg_live_...`).                                |
-| `Content-Type`  |   **Yes**   | Must be `application/json` for POST/PUT/PATCH requests.             |
-| `Authorization` | Conditional | `Bearer <token>` when `/metrics` exposure is configured to `token`. |
+All request bodies use JSON format (`Content-Type: application/json`). Authentication is performed via the `x-api-key` HTTP header.
 
 ---
 
-## ⚡ Risk Evaluation API
+## 🔑 Authentication & Access Control
+
+| Header          |  Required   | Description                                                                                |
+| :-------------- | :---------: | :----------------------------------------------------------------------------------------- |
+| `x-api-key`     |   **Yes**   | Tenant API key string (e.g. `rg_live_...`).                                                |
+| `Content-Type`  |   **Yes**   | Must be `application/json` for `POST`, `PUT`, and `PATCH` requests.                        |
+| `Authorization` | Conditional | Required as `Bearer <token>` when Prometheus `/metrics` exposure is configured to `token`. |
+
+### Role-Based Access Control (RBAC) Requirements
+
+Each endpoint enforces minimum role requirements on the authenticated API key:
+
+- **`viewer`**: Can query decisions, analytics summaries, review queues, rule versions, webhooks, audit records, and risk lists.
+- **`analyst`**: Can draft rule versions, set shadow versions, and submit decision review outcomes.
+- **`admin`**: Full administrative access (activate/rollback rules, set canary rollouts, create/revoke API keys, manage risk lists, register webhooks).
+
+---
+
+## ⚡ Real-Time Evaluation API
 
 ### `POST /v1/risk/evaluate`
 
-Evaluates an incoming request event in real time against active tenant rules and override risk lists.
+Interprets and scores incoming request events in real time against active tenant rules and risk lists.
 
-**Authentication**: Any valid, non-revoked API key for the matching tenant. Evaluation does not require a management role.
+**Role Required**: Any valid Tenant API Key (`viewer`, `analyst`, or `admin`).
 
 #### Request Body
 
@@ -33,30 +41,29 @@ Evaluates an incoming request event in real time against active tenant rules and
 {
   "tenantId": "acme",
   "eventType": "login_attempt",
-  "requestId": "req_987654321",
+  "requestId": "req_123456789",
   "ip": "203.0.113.45",
-  "accountId": "user_12345",
+  "accountId": "user_9876",
   "visitorId": "vis_abc123",
   "outcome": "failure",
   "payload": {
     "transaction": { "amount": 1500 },
     "cardCountry": "RU",
-    "ipCountry": "US",
-    "environment": "production"
+    "ipCountry": "US"
   }
 }
 ```
 
-| Field       | Type   | Required | Description                                                                                        |
-| :---------- | :----- | :------: | :------------------------------------------------------------------------------------------------- |
-| `tenantId`  | string | **Yes**  | Unique tenant identifier (1-128 chars, `^[A-Za-z0-9][A-Za-z0-9._-]*$`). Must match API key tenant. |
-| `eventType` | string | **Yes**  | Action or endpoint being evaluated (1-128 chars).                                                  |
-| `requestId` | string | **Yes**  | Unique request identifier (used for replay detection).                                             |
-| `ip`        | string | **Yes**  | Valid IPv4 or IPv6 address.                                                                        |
-| `accountId` | string |    No    | Unique account or user ID.                                                                         |
-| `visitorId` | string |    No    | Device token or cookie visitor ID.                                                                 |
-| `outcome`   | string |    No    | Either `"success"` or `"failure"`. Used for failure concentration tracking.                        |
-| `payload`   | object |    No    | Arbitrary JSON key-value object used for expression matching (`payload.*`).                        |
+| Property    | Type   | Required | Schema Constraints                                                            |
+| :---------- | :----- | :------: | :---------------------------------------------------------------------------- |
+| `tenantId`  | string | **Yes**  | 1–128 chars, regex `^[A-Za-z0-9][A-Za-z0-9._-]*$`. Must match API key tenant. |
+| `eventType` | string | **Yes**  | 1–128 chars, regex `^[A-Za-z][A-Za-z0-9._-]*$`.                               |
+| `requestId` | string | **Yes**  | 1–128 chars. Used for replay detection (`SET NX PX`).                         |
+| `ip`        | string | **Yes**  | Valid IPv4 or IPv6 address string.                                            |
+| `accountId` | string |    No    | 1–128 chars. Account or user ID.                                              |
+| `visitorId` | string |    No    | 1–128 chars. Cookie/device token.                                             |
+| `outcome`   | string |    No    | `"success"` or `"failure"`. Tracks failure concentration.                     |
+| `payload`   | object |    No    | Key-value object accessible via `payload.*` in rule expressions.              |
 
 #### Response (`200 OK`)
 
@@ -72,7 +79,7 @@ Evaluates an incoming request event in real time against active tenant rules and
       "reason": "high_request_velocity",
       "score": 55,
       "feature": "ip.login_attempt.1m",
-      "observed": 14
+      "observed": 12
     },
     {
       "ruleId": "cross-border-mismatch",
@@ -83,34 +90,22 @@ Evaluates an incoming request event in real time against active tenant rules and
     }
   ],
   "features": {
-    "ip.login_attempt.1m": 14,
-    "ip.login_attempt.1h": 42,
-    "ipPrefix.login_attempt.1h": 120,
-    "ip.login_attempt.fixed1m": 14,
+    "ip.login_attempt.1m": 12,
+    "ip.login_attempt.1h": 40,
+    "ipPrefix.login_attempt.1h": 110,
+    "ip.login_attempt.fixed1m": 12,
     "replayed": false
   },
   "evaluationMs": 1.42,
   "ruleVersion": "v2.1.0",
   "degraded": false,
-  "dependencyFailures": [],
-  "shadow": {
-    "decisionId": "9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d",
-    "decision": "challenge",
-    "riskScore": 60,
-    "reasons": ["experimental_rule_match"],
-    "matchedRules": [],
-    "features": {},
-    "evaluationMs": 1.42,
-    "ruleVersion": "v3.0.0-shadow",
-    "degraded": false,
-    "dependencyFailures": []
-  }
+  "dependencyFailures": []
 }
 ```
 
 ---
 
-## 🛠️ Rule Control Plane APIs
+## 🛠️ Rule Control Plane & Rollout APIs
 
 ### `GET /v1/tenants/:tenantId/rule-versions`
 
@@ -123,117 +118,89 @@ Lists all historic and current rule versions for a tenant.
 Creates a new draft rule version.
 
 - **Role Required**: `analyst`
-- **Body**:
-  ```json
-  {
-    "version": "v2.2.0",
-    "rules": [
-      {
-        "id": "brute-force-guard",
-        "when": "ip.login_attempt.1m > 10 AND ip.failures.1m >= 5",
-        "score": 85,
-        "reason": "brute_force_detected"
-      }
-    ]
-  }
-  ```
-- **Response**: `201 Created` — `{ "version": "v2.2.0", "state": "draft" }`
+- **Body**: `{ "version": "v2.2.0", "rules": [ ... ] }`
+- **Response (`201 Created`)**: `{ "version": "v2.2.0", "state": "draft" }`
 
 ### `POST /v1/tenants/:tenantId/rule-versions/:version/shadow`
 
-Sets a rule version to run in **shadow mode** alongside live traffic.
+Sets a rule version to run in shadow mode alongside live production traffic.
 
 - **Role Required**: `analyst`
-- **Response**: `200 OK` — `{ "version": "v2.2.0", "state": "shadow" }`
+- **Response (`200 OK`)**: `{ "version": "v2.2.0", "state": "shadow" }`
 
 ### `POST /v1/tenants/:tenantId/rule-versions/:version/activate`
 
-Promotes a rule version to become the **active production version**.
+Promotes a rule version to become the active production version.
 
 - **Role Required**: `admin`
-- **Response**: `200 OK` — `{ "version": "v2.2.0", "state": "active" }`
+- **Response (`200 OK`)**: `{ "version": "v2.2.0", "state": "active" }`
 
 ### `POST /v1/tenants/:tenantId/rule-versions/:version/rollback`
 
-Performs an emergency rollback to a previous active rule version.
+Performs an emergency rollback to a historic rule version.
 
 - **Role Required**: `admin`
-- **Response**: `200 OK` — `{ "version": "v2.1.0", "state": "active" }`
-
----
-
-## 🎲 Rule Rollout (Canary Deployment) APIs
+- **Response (`200 OK`)**: `{ "version": "v2.1.0", "state": "active" }`
 
 ### `GET /v1/tenants/:tenantId/rule-rollout`
 
-Fetches the active percentage rollout configuration.
+Fetches the active canary percentage rollout configuration.
 
 - **Role Required**: `viewer`
+- **Response (`200 OK`)**: `{ "rollout": { "version": "v2.2.0", "percentage": 25, "startsAt": "2026-07-26T12:00:00Z" } }`
 
 ### `PUT /v1/tenants/:tenantId/rule-rollout`
 
-Configures a percentage-based canary rollout for a candidate rule version.
+Sets a percentage canary rollout for a candidate rule version.
 
 - **Role Required**: `admin`
-- **Body**:
-  ```json
-  {
-    "version": "v2.2.0",
-    "percentage": 25,
-    "startsAt": "2026-07-26T12:00:00Z"
-  }
-  ```
+- **Body**: `{ "version": "v2.2.0", "percentage": 25, "startsAt": "2026-07-26T12:00:00Z" }`
 
 ### `DELETE /v1/tenants/:tenantId/rule-rollout`
 
 Cancels the active canary rollout.
 
 - **Role Required**: `admin`
-- **Response**: `204 No Content`
+- **Response (`204 No Content`)**
 
 ---
 
-## 🎛️ Risk Lists & Decision Policy APIs
+## 🎛️ Risk Lists & Policy APIs
 
 ### `GET /v1/tenants/:tenantId/risk-lists?kind=block`
 
-Lists active entries in the allowlist or blocklist (`kind` can be `allow` or `block`).
+Lists entries in allowlist or blocklist (`kind` parameter optional: `allow` or `block`).
 
 - **Role Required**: `viewer`
 
 ### `POST /v1/tenants/:tenantId/risk-lists/:kind`
 
-Adds an entry to the specified list (`kind` = `allow` | `block`).
+Adds an entry to allowlist or blocklist (`kind` = `allow` | `block`).
 
 - **Role Required**: `admin`
-- **Body**:
-  ```json
-  {
-    "subjectType": "ip",
-    "value": "203.0.113.50"
-  }
-  ```
-  _(Valid `subjectType` values: `ip`, `account`, `visitor`, `request`)_.
+- **Body**: `{ "subjectType": "ip", "value": "203.0.113.50" }`
+  _(Valid `subjectType`: `"ip"`, `"account"`, `"visitor"`, `"request"`)_
+- **Response (`201 Created`)**: `{ "kind": "block", "subjectType": "ip" }`
 
 ### `DELETE /v1/tenants/:tenantId/risk-lists/:id`
 
-Deletes an entry from a risk list by ID.
+Deletes a risk list entry by UUID.
 
 - **Role Required**: `admin`
-- **Response**: `204 No Content`
+- **Response (`204 No Content`)**
 
 ### `GET /v1/tenants/:tenantId/decision-policy`
 
-Fetches tenant resilience policies.
+Fetches tenant Redis failure policy (`fail_open` or `fail_closed`).
 
 - **Role Required**: `viewer`
 
 ### `PUT /v1/tenants/:tenantId/decision-policy`
 
-Updates Redis failure policy (`fail_open` or `fail_closed`).
+Updates tenant Redis failure policy.
 
 - **Role Required**: `admin`
-- **Body**: `{ "redisFailurePolicy": "fail_closed" }`
+- **Body**: `{ "redisFailurePolicy": "fail_closed", "shadowVersion": "v3.0.0" }`
 
 ---
 
@@ -241,33 +208,27 @@ Updates Redis failure policy (`fail_open` or `fail_closed`).
 
 ### `GET /v1/tenants/:tenantId/api-keys`
 
-Lists all API key metadata for a tenant (does not reveal secrets).
+Lists all API key metadata for a tenant.
 
 - **Role Required**: `admin`
 
 ### `POST /v1/tenants/:tenantId/api-keys`
 
-Generates a new tenant API key. The key value is returned **only once**.
+Generates a new API key. The key secret string is returned **only once** on creation.
 
 - **Role Required**: `admin`
-- **Body**:
-  ```json
-  {
-    "label": "CI Evaluation Key",
-    "role": "admin",
-    "expiresAt": "2026-12-31T23:59:59Z",
-    "rateLimitPerMinute": 1000
-  }
-  ```
-- **Response**: `201 Created`
+- **Body**: `{ "label": "SDK Key", "role": "admin", "expiresAt": "2026-12-31T23:59:59Z", "rateLimitPerMinute": 1000 }`
+- **Response (`201 Created`)**:
   ```json
   {
     "key": "rg_live_a1b2c3d4e5f6...",
     "metadata": {
-      "id": "key_123",
-      "label": "CI Evaluation Key",
+      "id": "550e8400-e29b-41d4-a716-446655440000",
+      "label": "SDK Key",
       "role": "admin",
       "createdAt": "2026-07-26T12:00:00Z",
+      "expiresAt": "2026-12-31T23:59:59Z",
+      "rateLimitPerMinute": 1000,
       "rotationDue": false
     }
   }
@@ -278,14 +239,14 @@ Generates a new tenant API key. The key value is returned **only once**.
 Updates API key expiry date or per-minute rate limits.
 
 - **Role Required**: `admin`
-- **Body**: `{ "rateLimitPerMinute": 2500 }`
+- **Body**: `{ "expiresAt": "2027-06-30T23:59:59Z", "rateLimitPerMinute": 2500 }`
 
 ### `DELETE /v1/tenants/:tenantId/api-keys/:id`
 
-Instantly revokes an API key.
+Revokes an API key instantly.
 
 - **Role Required**: `admin`
-- **Response**: `204 No Content`
+- **Response (`204 No Content`)**
 
 ---
 
@@ -299,16 +260,11 @@ Lists registered webhook endpoints.
 
 ### `POST /v1/tenants/:tenantId/webhooks`
 
-Registers a new HTTPS webhook destination.
+Registers an HTTPS webhook endpoint.
 
 - **Role Required**: `admin`
-- **Body**:
-  ```json
-  {
-    "url": "https://api.example.com/webhooks/risk",
-    "events": ["decision.blocked", "decision.degraded", "review.created"]
-  }
-  ```
+- **Body**: `{ "url": "https://example.com/webhook", "events": ["decision.blocked", "decision.degraded", "review.created"] }`
+- **Response (`201 Created`)**: `{ "id": "...", "url": "...", "events": [...], "enabled": true, "createdAt": "...", "signingSecret": "..." }`
 
 ### `PATCH /v1/tenants/:tenantId/webhooks/:id`
 
@@ -316,18 +272,20 @@ Enables or disables a webhook endpoint.
 
 - **Role Required**: `admin`
 - **Body**: `{ "enabled": false }`
+- **Response (`200 OK`)**: `{ "id": "...", "enabled": false }`
 
 ### `GET /v1/tenants/:tenantId/webhook-deliveries?limit=50`
 
-Queries the delivery queue history and failure logs.
+Lists delivery history and status logs.
 
 - **Role Required**: `viewer`
 
 ### `POST /v1/tenants/:tenantId/webhook-deliveries/:id/retry`
 
-Triggers an immediate manual delivery retry for a pending or failed webhook.
+Triggers an immediate delivery retry for a pending or failed webhook.
 
 - **Role Required**: `admin`
+- **Response (`200 OK`)**: `{ "id": "...", "status": "pending" }`
 
 ---
 
@@ -335,82 +293,73 @@ Triggers an immediate manual delivery retry for a pending or failed webhook.
 
 ### `GET /v1/tenants/:tenantId/decisions`
 
-Searches historical decision events logged in ClickHouse.
+Searches historical decision events in ClickHouse.
 
 - **Role Required**: `viewer`
-- **Query Parameters**: `limit`, `cursor`, `from`, `to`, `decision`, `ruleVersion`, `degraded`, `ip`, `accountId`, `visitorId`, `requestId`.
+- **Query Parameters**: `limit` (default 50), `cursor`, `from`, `to`, `decision`, `ruleVersion`, `degraded` (`"true"`/`"false"`), `ip`, `accountId`, `visitorId`, `requestId`.
 
 ### `GET /v1/tenants/:tenantId/analytics/summary`
 
 Retrieves time-bucketed analytics summaries and shadow divergence counts.
 
 - **Role Required**: `viewer`
-- **Query Parameters**: `from`, `to`, `bucket` (`hour` | `day`).
+- **Query Parameters**: `bucket` (`"hour"` or `"day"`, default `"day"`), `from`, `to`.
 
 ### `GET /v1/tenants/:tenantId/review-queue`
 
-Lists unreviewed suspicious decisions (`challenge` / `block`).
+Lists unreviewed suspicious decisions (`challenge` or `block`).
 
 - **Role Required**: `viewer`
-- **Query Parameters**: `limit`, `minRiskScore` (default 50).
+- **Query Parameters**: `minRiskScore` (0–100, default 50), `limit` (default 50).
 
 ### `POST /v1/tenants/:tenantId/decisions/:decisionId/reviews`
 
 Submits manual review feedback for a decision.
 
 - **Role Required**: `analyst`
-- **Body**:
-  ```json
-  {
-    "outcome": "confirmed_fraud",
-    "note": "Brute force attack confirmed by security team"
-  }
-  ```
+- **Body**: `{ "outcome": "confirmed_fraud", "note": "Verified brute force" }`
+  _(Valid `outcome`: `"confirmed_fraud"`, `"false_positive"`, `"inconclusive"`)_
+- **Response (`201 Created`)**: `{ "decisionId": "...", "outcome": "confirmed_fraud" }`
+
+### `GET /v1/tenants/:tenantId/reviews`
+
+Lists the tenant's submitted analyst review records.
+
+- **Role Required**: `viewer`
 
 ### `GET /v1/tenants/:tenantId/audit-records`
 
-Queries the tenant operation audit log.
+Queries tenant administrative audit logs.
 
 - **Role Required**: `viewer`
-- **Query Parameters**: `limit`, `before`.
+- **Query Parameters**: `limit` (default 50), `before` (ISO datetime string).
 
 ---
 
-## 📈 Health & Telemetry APIs
+## 📈 Health & Prometheus Metrics
 
-### `GET /health`, `GET /health/live`, and `GET /health/ready`
+### `GET /health` & `GET /ready`
 
-`/health` and `/health/live` return `{ "status": "ok" }`; readiness endpoints return `{ "status": "ready" }`.
+Returns `{ "status": "ok" }` / `{ "status": "ready" }`.
 
 ### `GET /metrics`
 
-Prometheus metrics scraping endpoint. Behavior depends on `METRICS_EXPOSURE` configuration:
-
-- `private`: Accessible only via loopback IP (`127.0.0.1` / `::1`).
-- `token`: Requires `Authorization: Bearer <token>`.
-- `public`: Open access.
-- `disabled`: Returns `404 Not Found`.
+Returns Prometheus metrics format. Access is governed by `METRICS_EXPOSURE` (`private`, `token`, `public`, `disabled`).
 
 ---
 
-## ⚠️ Error Responses
+## ⚠️ Server Error Code Reference
 
-All non-2xx responses include an `error` code. Validation failures may also include structured `details`; clients should use the code and status rather than error-message text.
-
-```json
-{
-  "error": "rate_limited"
-}
-```
-
-| HTTP Code | Error String                     | Description                                                       |
-| :-------: | :------------------------------- | :---------------------------------------------------------------- |
-|   `400`   | `invalid_request`                | Invalid JSON syntax or failed query parameter validation.         |
-|   `400`   | `invalid_event`                  | Request body failed Zod schema validation.                        |
-|   `401`   | `missing_api_key`                | Request omitted the `x-api-key` header.                           |
-|   `401`   | `invalid_api_key`                | Provided API key was invalid or revoked.                          |
-|   `403`   | `forbidden`                      | API key lacks required role (`viewer`, `analyst`, `admin`).       |
-|   `403`   | `tenant_mismatch`                | Event `tenantId` does not match API key tenant.                   |
-|   `404`   | `tenant_configuration_not_found` | Active rule version missing for tenant.                           |
-|   `429`   | `rate_limited`                   | Tenant or key rate limit exceeded. Includes `Retry-After` header. |
-|   `503`   | `analytics_unavailable`          | ClickHouse dependency unreachable.                                |
+| Status Code | Error Message Code               | Cause                                                                 |
+| :---------: | :------------------------------- | :-------------------------------------------------------------------- |
+|    `400`    | `invalid_request`                | Body or query parameter failed JSON parsing / Zod schema validation.  |
+|    `400`    | `invalid_event`                  | Request event body failed `riskEventSchema` validation.               |
+|    `400`    | `invalid_webhook`                | Webhook URL violates HTTPS requirement or resolves to a private IP.   |
+|    `401`    | `missing_api_key`                | Omitted `x-api-key` HTTP header.                                      |
+|    `401`    | `invalid_api_key`                | Provided API key hash was not found, revoked, or expired.             |
+|    `403`    | `forbidden`                      | API key role is insufficient (`viewer` attempting admin action).      |
+|    `403`    | `tenant_mismatch`                | Event `tenantId` does not match the API key tenant ID.                |
+|    `404`    | `tenant_configuration_not_found` | No active rule set exists for tenant.                                 |
+|    `429`    | `rate_limited`                   | Exceeded tenant or API key rate limit. Includes `Retry-After` header. |
+|    `503`    | `analytics_unavailable`          | ClickHouse dependency unreachable.                                    |
+|    `503`    | `delivery_unavailable`           | Webhook delivery store uninitialized.                                 |
