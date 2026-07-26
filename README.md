@@ -91,5 +91,6 @@ The developer documentation and interactive rule playground live in the Astro St
 - Try out the **Interactive Rule Playground** to test AST expressions and context payloads live in your browser.
 - Run `pnpm docs:dev` (or `pnpm --filter @risk-gateway/docs dev`) to work on documentation locally.
 - Run `pnpm docs:build` (or `pnpm --filter @risk-gateway/docs build`) to produce the static site build.
+- Run `pnpm docs:preview` after a build to serve that production-style output locally.
 
 Licensed under [Apache-2.0](LICENSE).
