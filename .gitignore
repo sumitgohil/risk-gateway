@@ -10,6 +10,7 @@ coverage/
 .cache/
 .artifacts/
 *.tsbuildinfo
+apps/docs/.astro/
 
 # Local configuration and secrets
 .env
