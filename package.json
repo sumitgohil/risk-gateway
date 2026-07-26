@@ -13,7 +13,7 @@
     "docs:build": "pnpm --filter @risk-gateway/docs build",
     "docs:preview": "pnpm --filter @risk-gateway/docs preview",
     "test": "pnpm --recursive run test",
-    "test:integration": "vitest run --config vitest.integration.config.ts",
+    "test:integration": "pnpm emulate",
     "lint": "eslint . --max-warnings=0",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
@@ -21,6 +21,7 @@
     "emulate": "tsx scripts/emulate.ts",
     "migrate": "pnpm --filter @risk-gateway/server migrate",
     "pack:check": "tsx scripts/pack-check.ts",
+    "openapi:check": "tsx scripts/validate-openapi.ts",
     "terraform:check": "terraform -chdir=infra/terraform fmt -check && terraform -chdir=infra/terraform validate"
   },
   "devDependencies": {

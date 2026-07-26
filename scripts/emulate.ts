@@ -105,7 +105,11 @@ function k6Summary(output: string): K6Summary {
   };
 }
 
-async function writeReport(results: EvaluationResult[], rawK6Output: string) {
+async function writeReport(
+  results: EvaluationResult[],
+  rawSmokeK6Output: string,
+  rawHighCardinalityK6Output: string,
+) {
   const timestamp = new Date()
     .toISOString()
     .replaceAll(':', '-')
@@ -119,7 +123,10 @@ async function writeReport(results: EvaluationResult[], rawK6Output: string) {
       ),
   );
   const outcome = unexpected.length === 0 ? 'passed' : 'failed';
-  const k6 = k6Summary(rawK6Output);
+  const k6 = {
+    smoke: k6Summary(rawSmokeK6Output),
+    highCardinality: k6Summary(rawHighCardinalityK6Output),
+  };
   const report = {
     generatedAt: new Date().toISOString(),
     outcome,
@@ -133,7 +140,7 @@ async function writeReport(results: EvaluationResult[], rawK6Output: string) {
         `| ${result.requestId} | ${result.status} | ${result.decision} | ${result.riskScore ?? '-'} | ${(result.reasons ?? []).join(', ') || '-'} | ${result.evaluationMs ?? '-'} |`,
     )
     .join('\n');
-  const markdown = `# Risk Gateway emulation report\n\n- Generated: ${report.generatedAt}\n- Outcome: **${outcome.toUpperCase()}**\n\n## Decision scenarios\n\n| Request | HTTP | Decision | Score | Reasons | Evaluation (ms) |\n| --- | ---: | --- | ---: | --- | ---: |\n${rows}\n\n## k6 smoke test\n\n| Checks | Requests | Rate | Failed requests | Average latency | p90 latency | p95 latency |\n| --- | ---: | ---: | ---: | ---: | ---: | ---: |\n| ${k6.checks ?? '-'} (${k6.checkCount ?? '-'}) | ${k6.requestCount ?? '-'} | ${k6.requestRate ?? '-'} | ${k6.requestFailures ?? '-'} | ${k6.duration?.average ?? '-'} | ${k6.duration?.p90 ?? '-'} | ${k6.duration?.p95 ?? '-'} |\n`;
+  const markdown = `# Risk Gateway emulation report\n\n- Generated: ${report.generatedAt}\n- Outcome: **${outcome.toUpperCase()}**\n\n## Decision scenarios\n\n| Request | HTTP | Decision | Score | Reasons | Evaluation (ms) |\n| --- | ---: | --- | ---: | --- | ---: |\n${rows}\n\n## k6 validation\n\n| Scenario | Checks | Requests | Rate | Failed requests | Average latency | p90 latency | p95 latency |\n| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |\n| Smoke | ${k6.smoke.checks ?? '-'} (${k6.smoke.checkCount ?? '-'}) | ${k6.smoke.requestCount ?? '-'} | ${k6.smoke.requestRate ?? '-'} | ${k6.smoke.requestFailures ?? '-'} | ${k6.smoke.duration?.average ?? '-'} | ${k6.smoke.duration?.p90 ?? '-'} | ${k6.smoke.duration?.p95 ?? '-'} |\n| High-cardinality | ${k6.highCardinality.checks ?? '-'} (${k6.highCardinality.checkCount ?? '-'}) | ${k6.highCardinality.requestCount ?? '-'} | ${k6.highCardinality.requestRate ?? '-'} | ${k6.highCardinality.requestFailures ?? '-'} | ${k6.highCardinality.duration?.average ?? '-'} | ${k6.highCardinality.duration?.p90 ?? '-'} | ${k6.highCardinality.duration?.p95 ?? '-'} |\n`;
   await mkdir(directory, { recursive: true });
   await Promise.all([
     writeFile(
@@ -404,10 +411,19 @@ async function main() {
       ),
     );
     results.push(...control);
-    const { stdout } = await compose('--profile', 'load', 'run', '--rm', 'k6');
-    await writeReport(results, stdout);
+    const { stdout: smokeK6Output } = await compose('--profile', 'load', 'run', '--rm', 'k6');
+    const { stdout: highCardinalityK6Output } = await compose(
+      '--profile',
+      'load',
+      'run',
+      '--rm',
+      'k6',
+      'run',
+      '/scripts/k6-high-cardinality.js',
+    );
+    await writeReport(results, smokeK6Output, highCardinalityK6Output);
     console.log(
-      'Emulation passed: decisions, rollout, webhooks, key throttling, admin UI, and k6 smoke test.',
+      'Emulation passed: decisions, rollout, webhooks, key throttling, admin UI, and k6 validation.',
     );
   } finally {
     await compose('down', '--volumes', '--remove-orphans');

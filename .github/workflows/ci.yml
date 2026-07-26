@@ -2,11 +2,15 @@ name: CI
 
 on:
   push:
+    branches: [main]
   pull_request:
+    branches: [main]
+  workflow_dispatch:
 
 jobs:
   verify:
     runs-on: ubuntu-latest
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -22,9 +26,18 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm test
       - run: pnpm build
+      - run: pnpm docs:build
+      - run: pnpm openapi:check
       - run: pnpm pack:check
       - uses: hashicorp/setup-terraform@v3
       - run: terraform -chdir=infra/terraform init -backend=false
       - run: terraform -chdir=infra/terraform fmt -check
       - run: terraform -chdir=infra/terraform validate
-      - run: pnpm emulate
+      - run: pnpm test:integration
+      - name: Upload emulation reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: emulation-reports
+          path: reports/
+          if-no-files-found: ignore

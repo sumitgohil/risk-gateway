@@ -85,6 +85,7 @@ services:
     profiles: ['load']
     volumes:
       - ./scripts/k6-smoke.js:/scripts/k6-smoke.js:ro
+      - ./scripts/k6-high-cardinality.js:/scripts/k6-high-cardinality.js:ro
     command: run /scripts/k6-smoke.js
     environment:
       BASE_URL: http://server:3000
