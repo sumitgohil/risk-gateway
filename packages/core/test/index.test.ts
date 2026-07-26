@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { createRiskEngine, type FeatureStore } from '../src/index.js';
+import { createRiskEngine, evaluateRiskExpression, type FeatureStore } from '../src/index.js';
+import { evaluateRiskExpression as evaluateBrowserExpression } from '../src/expression.js';
 
 const event = {
   tenantId: 'acme',
@@ -92,5 +93,38 @@ describe('createRiskEngine', () => {
       'payload-comparison',
       'not-sandbox',
     ]);
+  });
+
+  it('evaluates a standalone expression with the same semantics used by risk rules', () => {
+    const result = evaluateRiskExpression(
+      "payload.country IN ('RU', 'CN') AND ip.loginAttempts.1m > 10",
+      { features: { 'ip.loginAttempts.1m': 11 }, payload: { country: 'RU' } },
+    );
+    expect(result.matched).toBe(true);
+    expect(result.ast.kind).toBe('logical');
+  });
+
+  it('does not match direct comparisons when an expression path is absent', () => {
+    expect(
+      evaluateRiskExpression("payload.country NOT IN ('US', 'CA')", { features: {}, payload: {} })
+        .matched,
+    ).toBe(false);
+  });
+
+  it('keeps the browser-safe expression entry point aligned with the engine evaluator', () => {
+    const context = {
+      features: { replayed: false, 'ip.loginAttempts.1m': 12, countries: ['RU', 'CN'] },
+      payload: { userAgent: 'curl/8.0', country: 'RU', amount: 1500 },
+    };
+    for (const source of [
+      "payload.userAgent CONTAINS 'curl' OR replayed == true",
+      "payload.country IN ('RU', 'CN') AND ip.loginAttempts.1m >= 10",
+      "payload.userAgent REGEX '^curl/.*'",
+      'NOT replayed == true AND payload.amount > 1000',
+      "countries CONTAINS 'RU'",
+    ])
+      expect(evaluateBrowserExpression(source, context)).toEqual(
+        evaluateRiskExpression(source, context),
+      );
   });
 });

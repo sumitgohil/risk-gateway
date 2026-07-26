@@ -1,0 +1,90 @@
+---
+title: Rule language
+description: Write deterministic, explainable conditions for risk decisions.
+---
+
+Rules are JSON objects with a stable identifier, an expression, and a score. The engine parses expressions into an AST; it never evaluates generated JavaScript.
+
+```json
+{
+  "id": "high-value-country-mismatch",
+  "when": "payload.transaction.amount >= 1000 AND payload.cardCountry != payload.ipCountry",
+  "score": 70,
+  "reason": "high_value_country_mismatch"
+}
+```
+
+Scores add together and are capped at 100. A rule with `action: "challenge"` or `action: "block"` forces that action when it matches. Set `enabled: false` to retain a rule without evaluating it.
+
+Try expressions against example feature signals and a payload in the [rule playground](../playground/).
+
+## Values and paths
+
+Expressions read two kinds of values:
+
+- **Feature signals** collected by the feature store, such as `ip.login_attempt.1m`, `ip.failures.1m`, `ip.uniqueAccounts.1m`, `visitor.uniqueAccounts.1m`, and `replayed`.
+- **Custom payload values** sent by an application under `payload.*`.
+
+```json
+{
+  "payload": {
+    "transaction": { "amount": 1500, "currency": "USD" },
+    "cardCountry": "RU",
+    "ipCountry": "US",
+    "userAgent": "curl/8.0"
+  }
+}
+```
+
+`payload.transaction.amount` reads the nested `amount` property. A missing path does not match a direct comparison. Boolean `NOT` still reverses its operand, so use it deliberately with optional fields. Do not send passwords, payment-card numbers, or other secrets in `payload`.
+
+## Operators and precedence
+
+`NOT` binds before `AND`, which binds before `OR`. Use parentheses whenever a rule mixes `AND` and `OR`.
+
+| Operator             | Example                                       | Meaning                                      |
+| -------------------- | --------------------------------------------- | -------------------------------------------- |
+| `==`, `!=`           | `replayed == true`                            | Strict equality or inequality.               |
+| `>`, `>=`, `<`, `<=` | `ip.failures.1m >= 3`                         | Numeric comparison.                          |
+| `IN`, `NOT IN`       | `payload.country IN ('RU', 'CN')`             | Membership in a literal list.                |
+| `CONTAINS`           | `payload.userAgent CONTAINS 'curl'`           | Case-sensitive string or string-array match. |
+| `REGEX`              | `payload.email REGEX '^[^@]+@example\\.com$'` | Unicode regular-expression match.            |
+| `AND`, `OR`, `NOT`   | `A AND (B OR NOT C)`                          | Boolean composition.                         |
+
+Strings use single quotes. Numbers, booleans, and `null` do not.
+
+## Examples
+
+```json
+{
+  "id": "request-replay",
+  "when": "replayed == true",
+  "score": 95,
+  "reason": "replayed_request",
+  "action": "block"
+}
+```
+
+```json
+{
+  "id": "failed-login-burst",
+  "when": "ip.login_attempt.1m > 10 AND ip.failures.1m >= 3",
+  "score": 55,
+  "reason": "failed_login_burst"
+}
+```
+
+```json
+{
+  "id": "account-enumeration",
+  "when": "ip.uniqueAccounts.1m > 8 OR visitor.uniqueAccounts.1m > 5",
+  "score": 75,
+  "reason": "account_enumeration_probe"
+}
+```
+
+## Validation and traces
+
+Rules are validated before persistence. Duplicate IDs, invalid scores, unsupported values, invalid syntax, expressions longer than 2,048 characters, and regex patterns longer than 256 characters are rejected.
+
+Every matched rule appears in `matchedRules` with its ID, reason, score, primary referenced field, and observed value. This lets an operator understand a decision without rerunning the evaluation.

@@ -1,24 +1,35 @@
 ---
-title: API keys and security
-description: Tenant-scoped roles, key lifecycle, privacy, and request limits.
+title: Threat Model & Security Controls
+description: Security architecture, threat mitigation, data privacy, and compliance guidelines.
 ---
 
-Every request uses an `x-api-key` header. Keys are tenant-scoped, stored as hashes, and their secret is returned only when a key is created.
+Risk Gateway is built around a zero-trust, privacy-first security model designed for self-hosted execution in high-concurrency production environments.
 
-| Role      | Typical access                                                                  |
-| --------- | ------------------------------------------------------------------------------- |
-| `viewer`  | Decisions, analytics, audit records, reviews, and delivery history.             |
-| `analyst` | Viewer access plus rule drafts, shadows, and review labels.                     |
-| `admin`   | Full tenant configuration, activation, lists, webhooks, and API-key management. |
+---
 
-## Key lifecycle
+## 🛡️ Primary Threats & Architectural Controls
 
-Create a replacement key, deploy it, then revoke the old key. Metadata includes creation time, expiry, last use, optional requests-per-minute limit, and `rotationDue`, which defaults to 90 days after creation. `lastUsedAt` is persisted at most once per hour to avoid write amplification.
+| Threat Vector                          | Mitigation Strategy in Risk Gateway                                                                                                          |
+| :------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Request Replay Attacks**             | Redis `SET ... NX PX` enforces single-use `requestId` tokens within a 5-minute window (`replayed == true`).                                  |
+| **Credential Stuffing & Brute Force**  | Atomic Redis sliding windows (`ip.login_attempt.1m`, `ipPrefix.login_attempt.1h`) track IP and `/24` subnet velocity.                        |
+| **Account Enumeration / Scraping**     | Redis Sets track unique targeted account IDs per IP (`ip.uniqueAccounts.1m`) and per visitor token (`visitor.uniqueAccounts.1m`).            |
+| **Cross-Tenant Data Tampering**        | Strict API-key tenant isolation. Evaluation calls reject mismatched `tenantId` parameters with `403 Forbidden`.                              |
+| **Analytics Data Leakage**             | Raw IP addresses and identifiers are never written to ClickHouse. All fields are HMAC SHA-256 hashed using `IP_HASH_SECRET`.                 |
+| **Server-Side Request Forgery (SSRF)** | Webhook destinations undergo DNS resolution and IP validation; private IP subnets (`127.0.0.1`, `10.0.0.0/8`, `192.168.0.0/16`) are blocked. |
+| **Dependency Failures (Redis Down)**   | Circuit breakers open after 3 consecutive failures. Degraded Mode enforces tenant policy (`fail_open` or `fail_closed`).                     |
 
-Evaluation keys can have a per-minute limit enforced by a Redis token bucket keyed by tenant and key ID. Exhausted keys receive `429` plus `Retry-After`. Limits also protect authentication, analytics, and management endpoints.
+---
 
-## Privacy and network safety
+## 🔒 Data Privacy & GDPR Compliance
 
-Raw identifiers are used in the live decision path only. Analytics and stored list subjects use HMAC-derived values. Webhook destinations must be public HTTPS hosts: loopback, private, link-local, reserved ranges, unsafe ports, redirects, and oversized responses are rejected at delivery time.
+- **No Raw IP Storage**: Live IP addresses are processed in memory during evaluation and discarded immediately after.
+- **HMAC Anonymization**: ClickHouse log rows store `ipHash` and `accountIdHash`. Without `IP_HASH_SECRET`, historical log tables cannot be reversed back into raw PII.
+- **30-Day TTL Data Lifecycle**: ClickHouse partitions auto-purge after 30 days.
 
-Read `docs/THREAT_MODEL.md` in the repository before deploying.
+---
+
+## 🔐 Credentials & Admin Console Security
+
+- **Session-Only Credentials**: The Admin UI (`apps/admin`) stores entered API credentials strictly inside browser `sessionStorage`. No server-side session cookies or credentials are saved.
+- **Write-Only Secrets**: Webhook signing secrets and API keys are returned **only once** upon creation. They are never selectable via management APIs.

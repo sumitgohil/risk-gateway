@@ -5,12 +5,23 @@
   "type": "module",
   "scripts": {
     "dev": "astro dev",
-    "build": "astro build",
+    "build": "pnpm --filter @risk-gateway/core build && astro build",
     "preview": "astro preview",
-    "typecheck": "tsc --noEmit"
+    "pretypecheck": "pnpm --filter @risk-gateway/core build",
+    "typecheck": "tsc --noEmit",
+    "test": "pnpm build && node test/site.test.mjs"
+  },
+  "dependencies": {
+    "@astrojs/react": "^4.2.1",
+    "@risk-gateway/core": "workspace:*",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0"
   },
   "devDependencies": {
+    "@astrojs/mdx": "^7.0.3",
     "@astrojs/starlight": "^0.41.4",
+    "@types/react": "^19.0.8",
+    "@types/react-dom": "^19.0.3",
     "astro": "^7.1.3"
   }
 }

@@ -84,8 +84,12 @@ Raw IP addresses are used only while evaluating live traffic. Redis and ClickHou
 
 Run `pnpm format:check`, `pnpm lint`, `pnpm typecheck`, `pnpm test`, and `pnpm pack:check` before a release. See [CONTRIBUTING.md](CONTRIBUTING.md) for contribution expectations.
 
-## Documentation
+## Documentation & Interactive Playground
 
-The developer guide lives in the Astro Starlight site under `apps/docs`. Run `pnpm docs:dev` while working on documentation or `pnpm docs:build` to produce the static site. GitHub Pages publishes the site after pushes to `master`.
+The developer documentation and interactive rule playground live in the Astro Starlight site under `apps/docs`.
+
+- Try out the **Interactive Rule Playground** to test AST expressions and context payloads live in your browser.
+- Run `pnpm docs:dev` (or `pnpm --filter @risk-gateway/docs dev`) to work on documentation locally.
+- Run `pnpm docs:build` (or `pnpm --filter @risk-gateway/docs build`) to produce the static site build.
 
 Licensed under [Apache-2.0](LICENSE).

@@ -25,6 +25,10 @@ export const riskEventSchema = z
 export type RiskEvent = z.infer<typeof riskEventSchema>;
 export type RiskAction = 'allow' | 'monitor' | 'challenge' | 'block';
 export type RiskFeatures = Record<string, number | boolean | string | string[]>;
+export interface ExpressionContext {
+  features: RiskFeatures;
+  payload?: Record<string, unknown>;
+}
 export interface FeatureStore {
   collect(event: RiskEvent): Promise<RiskFeatures>;
 }
@@ -228,14 +232,10 @@ class ExpressionParser {
 export function parseRiskExpression(source: string): ExpressionNode {
   return new ExpressionParser(tokenize(source)).parse();
 }
-function resolveValue(
-  node: ValueNode,
-  event: RiskEvent,
-  features: RiskFeatures,
-): Literal | string[] | undefined {
+function resolveValue(node: ValueNode, context: ExpressionContext): Literal | string[] | undefined {
   if (node.kind === 'literal') return node.value;
   if (node.value.startsWith('payload.')) {
-    let current: unknown = event.payload;
+    let current: unknown = context.payload;
     for (const segment of node.value.slice('payload.'.length).split('.')) {
       if (!current || typeof current !== 'object' || Array.isArray(current)) return undefined;
       current = (current as Record<string, unknown>)[segment];
@@ -248,9 +248,10 @@ function resolveValue(
       ? current
       : undefined;
   }
-  return features[node.value];
+  return context.features[node.value];
 }
 function compare(operator: ComparisonOperator, left: unknown, right: unknown): boolean {
+  if (left === undefined || right === undefined) return false;
   if (operator === 'IN' || operator === 'NOT IN') {
     const contained = Array.isArray(right) && right.some((value) => value === left);
     return operator === 'IN' ? contained : !contained;
@@ -279,23 +280,24 @@ function compare(operator: ComparisonOperator, left: unknown, right: unknown): b
     (operator === '<=' && left <= right)
   );
 }
-function evaluateExpression(
-  node: ExpressionNode,
-  event: RiskEvent,
-  features: RiskFeatures,
-): boolean {
+function evaluateExpression(node: ExpressionNode, context: ExpressionContext): boolean {
   if (node.kind === 'logical')
     return node.operator === 'AND'
-      ? evaluateExpression(node.left, event, features) &&
-          evaluateExpression(node.right, event, features)
-      : evaluateExpression(node.left, event, features) ||
-          evaluateExpression(node.right, event, features);
-  if (node.kind === 'not') return !evaluateExpression(node.value, event, features);
+      ? evaluateExpression(node.left, context) && evaluateExpression(node.right, context)
+      : evaluateExpression(node.left, context) || evaluateExpression(node.right, context);
+  if (node.kind === 'not') return !evaluateExpression(node.value, context);
   return compare(
     node.operator,
-    resolveValue(node.left, event, features),
-    Array.isArray(node.right) ? node.right : resolveValue(node.right, event, features),
+    resolveValue(node.left, context),
+    Array.isArray(node.right) ? node.right : resolveValue(node.right, context),
   );
+}
+export function evaluateRiskExpression(
+  source: string,
+  context: ExpressionContext,
+): { ast: ExpressionNode; matched: boolean } {
+  const ast = parseRiskExpression(source);
+  return { ast, matched: evaluateExpression(ast, context) };
 }
 function firstPath(node: ExpressionNode): string {
   if (node.kind === 'comparison') return node.left.kind === 'path' ? node.left.value : 'literal';
@@ -307,8 +309,11 @@ function matchesRule(
   event: RiskEvent,
   features: RiskFeatures,
 ): RuleMatch | undefined {
-  const expression = parseRiskExpression(rule.when);
-  if (!evaluateExpression(expression, event, features)) return undefined;
+  const { ast: expression, matched } = evaluateRiskExpression(rule.when, {
+    features,
+    payload: event.payload,
+  });
+  if (!matched) return undefined;
   const feature = firstPath(expression);
   return {
     ruleId: rule.id,
@@ -316,7 +321,7 @@ function matchesRule(
     score: rule.score,
     feature,
     observed: feature.startsWith('payload.')
-      ? resolveValue({ kind: 'path', value: feature }, event, features)
+      ? resolveValue({ kind: 'path', value: feature }, { features, payload: event.payload })
       : features[feature],
   };
 }
