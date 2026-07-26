@@ -1,41 +1,91 @@
-# Risk Gateway
+<p align="center">
+  <img src="./RiskGatewayLogo.png" width="240" alt="Risk Gateway logo" />
+</p>
 
-An open-source TypeScript toolkit for explainable, real-time API abuse decisions. It combines atomic Redis signals with transparent scoring rules so an application can allow, challenge, monitor, or block suspicious requests.
+<h1 align="center">Risk Gateway</h1>
 
-## Why it exists
+<p align="center">
+  Explainable, privacy-aware risk decisions for APIs and event-driven applications.
+</p>
 
-Risk Gateway is a developer-focused, self-hosted fraud and API-abuse service. It emphasizes low-latency decisions, replay safety, failure-aware integrations, privacy-safe analytics, and operational evidence.
+<p align="center">
+  <img src="https://img.shields.io/badge/TypeScript-5.7-3178C6?logo=typescript&logoColor=white" alt="TypeScript 5.7" />
+  <img src="https://img.shields.io/badge/Node.js-20%2B-339933?logo=node.js&logoColor=white" alt="Node.js 20 or later" />
+  <img src="https://img.shields.io/badge/pnpm-9-F69220?logo=pnpm&logoColor=white" alt="pnpm 9" />
+  <img src="https://img.shields.io/badge/license-Apache--2.0-0F766E" alt="Apache-2.0 license" />
+  <img src="https://img.shields.io/badge/self--hosted-Docker-2496ED?logo=docker&logoColor=white" alt="Docker self-hosted" />
+</p>
 
-```text
-Application / SDK ──> Core engine ──> Redis signals ──> decision
-                                 │                       │
-                                 └──── ClickHouse <───────┘
-Self-hosted API ──> PostgreSQL tenant + versioned rules
-```
+Risk Gateway is an open-source TypeScript monorepo for making fast, explainable decisions about API abuse and suspicious events. It combines deterministic rules, atomic Redis signals, versioned tenant configuration, and privacy-safe decision analytics to return an `allow`, `monitor`, `challenge`, or `block` outcome.
+
+It can be embedded as a Node.js package or run as a self-hosted service with a REST control plane.
+
+## Contents
+
+- [What it provides](#what-it-provides)
+- [Quick start](#quick-start)
+- [Use the SDK](#use-the-sdk)
+- [Run the self-hosted service](#run-the-self-hosted-service)
+- [Documentation and interactive labs](#documentation-and-interactive-labs)
+- [Architecture](#architecture)
+- [Repository layout](#repository-layout)
+- [Development and validation](#development-and-validation)
+- [Security, privacy, and operations](#security-privacy-and-operations)
+- [Contributing](#contributing)
+
+## What it provides
+
+- **Explainable rules.** A small, typed expression language supports comparisons, `AND`/`OR`/`NOT`, list membership, string containment, regular expressions, and custom `payload.*` fields.
+- **Real-time signals.** Redis Lua scripts provide atomic counters, replay prevention, token buckets, and identifier-reuse signals.
+- **Predictable decisions.** Rules contribute scores or force `challenge`/`block`; each result includes matched rules, observed features, a rule version, and an evaluation trace.
+- **Tenant control plane.** Version rules as drafts, shadow them, roll them out deterministically, activate or roll back changes, and record audit activity.
+- **Failure-aware behavior.** Per-tenant Redis policies support degraded `monitor` (`fail_open`) or degraded `block` (`fail_closed`) outcomes.
+- **Investigations and review.** Store privacy-safe decision events, search and aggregate decisions, and label outcomes for analyst review.
+- **Webhook delivery.** Subscribe to blocked, degraded, and review-created events with signed, at-least-once deliveries.
+- **Operational tooling.** Prometheus metrics, optional OTLP configuration, Docker emulation, k6 smoke scenarios, an admin application, and Terraform deployment scaffolding.
 
 ## Quick start
 
+### Prerequisites
+
+- Node.js 20 or newer
+- pnpm 9
+- Docker Desktop or Docker Engine with Compose, for the self-hosted stack and emulation
+
 ```bash
+git clone <your-fork-or-clone-url>
+cd risk-gateway
 pnpm install
 pnpm build
 pnpm test
+```
+
+Run the complete local workflow:
+
+```bash
 pnpm emulate
 ```
 
-`pnpm emulate` starts Redis, PostgreSQL, ClickHouse, and the API; validates allow, velocity-block, and replay-block flows; then runs a short k6 smoke test. It cleans up the Compose stack when finished.
+The emulation starts Redis, PostgreSQL, ClickHouse, the migrator, and the server; exercises representative decision flows; runs a short k6 smoke scenario; writes a timestamped local report; and cleans up the stack. Generated reports are intentionally ignored by Git.
 
-## v0.4 operations
+## Use the SDK
 
-Evaluation keys can have an optional per-minute limit; exhausted keys receive `429` and `Retry-After`. Webhooks are HTTPS-only and their secret is write-only. Deliveries are at-least-once, signed with HMAC-SHA256 and use stable event IDs so receivers can deduplicate. The internal admin console is available on port 8080 in Compose and stores entered credentials only in browser `sessionStorage`.
-
-## SDK usage
+Install the core package in an existing Node.js application:
 
 ```ts
 import { createRiskEngine } from '@risk-gateway/core';
 
 const engine = createRiskEngine({
   featureStore,
-  rules: [{ id: 'login-velocity', when: 'ip.login_attempt.1m > 10', score: 55 }],
+  ruleVersion: '2026-07-01',
+  rules: [
+    {
+      id: 'login-velocity',
+      when: "ip.login_attempt.1m > 10 AND payload.userAgent CONTAINS 'curl'",
+      score: 55,
+      reason: 'high_login_velocity',
+    },
+  ],
 });
 
 const decision = await engine.evaluate({
@@ -44,53 +94,145 @@ const decision = await engine.evaluate({
   requestId: 'req_123',
   ip: '203.0.113.10',
   accountId: 'user_123',
+  payload: { userAgent: 'curl/8.0' },
 });
+
+console.log(decision.decision); // "challenge"
+console.log(decision.matchedRules);
 ```
 
-The result includes the action, score, rule version, matched rules, signal values, and elapsed evaluation time.
+Use [`@risk-gateway/redis`](./packages/redis) to supply production Redis-backed signals, or provide an application-specific `FeatureStore` implementation when embedding the core engine.
 
-## Packages
+## Run the self-hosted service
 
-- `@risk-gateway/core` — rule evaluation and explainable decision traces.
-- `@risk-gateway/redis` — Lua-backed windows, token buckets, identifier reuse, and replay detection.
-- `@risk-gateway/fastify` — request hook for Fastify applications.
-- `@risk-gateway/config` — PostgreSQL tenant/API-key/rule-version access.
-- `@risk-gateway/clickhouse` — asynchronous, IP-hashed decision event writer.
-- `@risk-gateway/server` — optional self-hosted `POST /v1/risk/evaluate` service.
+The Compose stack includes Redis, PostgreSQL, ClickHouse, the migration job, the API server, and the optional admin app.
 
-## API
-
-Use an `x-api-key` header with `POST /v1/risk/evaluate`.
-
-```json
-{
-  "tenantId": "acme",
-  "eventType": "login_attempt",
-  "requestId": "req_123",
-  "ip": "203.0.113.10",
-  "accountId": "user_123",
-  "visitorId": "visitor_abc",
-  "outcome": "failure"
-}
+```bash
+docker compose up --build
 ```
 
-See [the OpenAPI contract](docs/openapi/openapi.yaml), [the migration guide](docs/MIGRATIONS.md), and [the changelog](CHANGELOG.md).
+| Service      | Local address                    | Purpose                                                                 |
+| ------------ | -------------------------------- | ----------------------------------------------------------------------- |
+| Decision API | `http://localhost:3000`          | `POST /v1/risk/evaluate`, health, control-plane, and investigation APIs |
+| Admin app    | `http://localhost:8080`          | Browser-based operational workflow using the documented REST API        |
+| Metrics      | Configured by `METRICS_EXPOSURE` | Prometheus endpoint; local Compose defaults to token access             |
 
-## Privacy and security
+The Compose file uses local development credentials only. Read the [configuration guide](./apps/docs/src/content/docs/getting-started/configuration.md) before connecting external services or deploying an environment.
 
-Raw IP addresses are used only while evaluating live traffic. Redis and ClickHouse use HMAC-derived identifier keys, and ClickHouse events expire after 30 days. Review [SECURITY.md](SECURITY.md) before using this project in a real environment.
+### Evaluate an event
 
-## Development
+```bash
+curl http://localhost:3000/v1/risk/evaluate \
+  -H 'content-type: application/json' \
+  -H 'x-api-key: <tenant-api-key>' \
+  --data '{
+    "tenantId": "acme",
+    "eventType": "login_attempt",
+    "requestId": "req_123",
+    "ip": "203.0.113.10",
+    "outcome": "failure"
+  }'
+```
 
-Run `pnpm format:check`, `pnpm lint`, `pnpm typecheck`, `pnpm test`, and `pnpm pack:check` before a release. See [CONTRIBUTING.md](CONTRIBUTING.md) for contribution expectations.
+The response contains a decision ID, decision, risk score, matched rules, feature values, rule version, latency, and any degraded dependency metadata. See the [REST API reference](./apps/docs/src/content/docs/api.md) and [OpenAPI contract](./docs/openapi/openapi.yaml) for the full interface.
 
-## Documentation & Interactive Playground
+## Documentation and interactive labs
 
-The developer documentation and interactive rule playground live in the Astro Starlight site under `apps/docs`.
+The Astro Starlight documentation site is part of this repository.
 
-- Try out the **Interactive Rule Playground** to test AST expressions and context payloads live in your browser.
-- Run `pnpm docs:dev` (or `pnpm --filter @risk-gateway/docs dev`) to work on documentation locally.
-- Run `pnpm docs:build` (or `pnpm --filter @risk-gateway/docs build`) to produce the static site build.
-- Run `pnpm docs:preview` after a build to serve that production-style output locally.
+```bash
+pnpm docs:dev
+pnpm docs:build
+pnpm docs:preview
+```
 
-Licensed under [Apache-2.0](LICENSE).
+The docs include:
+
+- [Rule language](./apps/docs/src/content/docs/rules.mdx) — expression syntax, values, and examples.
+- [Interactive Rule Playground](./apps/docs/src/content/docs/playground.mdx) — evaluate expressions and inspect their canonical comparison trace in the browser.
+- [Scenario Tester](./apps/docs/src/content/docs/scenario-tester.mdx) — step through velocity, replay, Redis degradation, recovery, and decision side effects.
+- [Rule lifecycle and rollouts](./apps/docs/src/content/docs/rule-lifecycle.md) — drafts, shadow evaluation, deterministic canaries, activation, and rollback.
+- [Investigations and reviews](./apps/docs/src/content/docs/investigations.md) — decision search, aggregates, and review records.
+- [Operations](./apps/docs/src/content/docs/operations.md) — metrics, logs, health checks, and local emulation.
+
+## Architecture
+
+```text
+                       ┌─────────────────────┐
+                       │  Node.js SDKs       │
+                       │  Fastify / Express  │
+                       └─────────┬───────────┘
+                                 │
+                       ┌─────────▼───────────┐
+                       │ Risk Gateway core   │
+                       │ rules + scoring     │
+                       └──────┬────────┬─────┘
+                              │        │
+                 ┌────────────▼──┐  ┌──▼────────────────┐
+                 │ Redis         │  │ PostgreSQL         │
+                 │ signals/rates │  │ tenants/rules/audit│
+                 └───────────────┘  └──────┬─────────────┘
+                                            │
+                                  ┌─────────▼───────────┐
+                                  │ transactional outbox│
+                                  └──────┬────────┬─────┘
+                                         │        │
+                              ┌──────────▼──┐  ┌──▼─────────────┐
+                              │ ClickHouse  │  │ webhook worker │
+                              │ analytics   │  │ signed retries │
+                              └─────────────┘  └────────────────┘
+```
+
+Raw IP addresses remain in the live evaluation path. Persisted identifier values are HMAC-derived before analytics storage or list matching. More detail is available in the [architecture guide](./apps/docs/src/content/docs/architecture.md), [threat model](./docs/THREAT_MODEL.md), and [migration guide](./docs/MIGRATIONS.md).
+
+## Repository layout
+
+```text
+apps/
+  admin/          Operational React application
+  docs/           Astro Starlight documentation and interactive labs
+  server/         Self-hosted Fastify API, migrations, workers, telemetry
+packages/
+  core/           Rule parser, evaluator, scoring, and decision traces
+  redis/          Redis/Lua signal collection and rate limiting
+  config/         PostgreSQL tenant, key, policy, and rule configuration
+  clickhouse/     Privacy-safe decision analytics
+  fastify/        Fastify integration
+examples/
+  express-login/  Express integration example
+  fastify-api/    Fastify integration example
+infra/terraform/  AWS ECS deployment scaffolding
+```
+
+## Development and validation
+
+| Command                 | What it checks                                      |
+| ----------------------- | --------------------------------------------------- |
+| `pnpm format:check`     | Prettier formatting                                 |
+| `pnpm lint`             | ESLint rules                                        |
+| `pnpm typecheck`        | Workspace TypeScript builds and type checks         |
+| `pnpm test`             | Unit, example, server, and documentation tests      |
+| `pnpm test:integration` | Docker-backed integration coverage where configured |
+| `pnpm emulate`          | End-to-end Compose emulation and k6 smoke test      |
+| `pnpm pack:check`       | Package archive contents                            |
+| `pnpm terraform:check`  | Terraform formatting and validation                 |
+
+GitHub Actions runs the relevant quality checks for changes to the repository. Package versions are publish-ready, but packages are not published automatically.
+
+## Security, privacy, and operations
+
+- Read [SECURITY.md](./SECURITY.md) before reporting a vulnerability. Do not post sensitive reports in public issues.
+- Read the [threat model](./docs/THREAT_MODEL.md) and [security guide](./apps/docs/src/content/docs/security.md) before production deployment.
+- Use managed secrets and TLS-verified dependency URLs outside development. Do not reuse the Compose credentials or example secrets.
+- Configure metrics exposure explicitly. Detailed dependency health must stay on private operational surfaces.
+- Plan backups, key rotation, migration upgrades, and retention according to the [operations documentation](./apps/docs/src/content/docs/operations.md).
+
+## Contributing
+
+Contributions are welcome. Please read [CONTRIBUTING.md](./CONTRIBUTING.md) and [CODE_OF_CONDUCT.md](./CODE_OF_CONDUCT.md) before opening an issue or pull request.
+
+Use focused branches (`features/<name>` or `fix/<name>`), keep commits conventional, include tests with behavior changes, and run the relevant validation commands before submitting work.
+
+## License
+
+Risk Gateway is licensed under [Apache-2.0](./LICENSE).
