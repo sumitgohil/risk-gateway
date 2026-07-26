@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "astro dev",
+    "prebuild": "pnpm --filter @risk-gateway/core build",
     "build": "astro build",
     "preview": "astro preview",
     "typecheck": "tsc --noEmit"
