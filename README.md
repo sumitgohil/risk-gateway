@@ -84,4 +84,8 @@ Raw IP addresses are used only while evaluating live traffic. Redis and ClickHou
 
 Run `pnpm format:check`, `pnpm lint`, `pnpm typecheck`, `pnpm test`, and `pnpm pack:check` before a release. See [CONTRIBUTING.md](CONTRIBUTING.md) for contribution expectations.
 
+## Documentation
+
+The developer guide lives in the Astro Starlight site under `apps/docs`. Run `pnpm docs:dev` while working on documentation or `pnpm docs:build` to produce the static site. GitHub Pages publishes the site after pushes to `master`.
+
 Licensed under [Apache-2.0](LICENSE).

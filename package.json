@@ -9,6 +9,8 @@
   },
   "scripts": {
     "build": "pnpm --recursive run build",
+    "docs:dev": "pnpm --filter @risk-gateway/docs dev",
+    "docs:build": "pnpm --filter @risk-gateway/docs build",
     "test": "pnpm --recursive run test",
     "test:integration": "vitest run --config vitest.integration.config.ts",
     "lint": "eslint . --max-warnings=0",
