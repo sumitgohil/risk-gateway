@@ -1,5 +1,7 @@
 import { defineConfig } from 'astro/config';
+import mdx from '@astrojs/mdx';
 import starlight from '@astrojs/starlight';
+import react from '@astrojs/react';
 
 const base = process.env.DOCS_BASE ?? '/';
 
@@ -32,6 +34,7 @@ export default defineConfig({
             { label: 'Rule language', slug: 'rules' },
             { label: 'Signals and Redis', slug: 'signals' },
             { label: 'Lists and policies', slug: 'governance' },
+            { label: 'Interactive Playground', slug: 'playground' },
           ],
         },
         {
@@ -53,5 +56,7 @@ export default defineConfig({
         },
       ],
     }),
+    mdx(),
+    react(),
   ],
 });

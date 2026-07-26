@@ -1,24 +1,80 @@
 ---
-title: Rule versions and rollouts
-description: Safely promote, shadow, roll out, and roll back a rule version.
+title: Rule Versioning, Shadow Mode & Rollouts
+description: 4-stage rule lifecycle, shadow divergence testing, percentage canary deployments, and emergency rollbacks.
 ---
 
-Rule versions move through a controlled lifecycle:
+Risk Gateway provides a safe, multi-stage workflow to test, validate, and deploy new risk rules without risking false-positive outages in production.
 
 ```text
-draft ──► shadow ──► active
-  │                    │
-  └────── rollback ◄───┘
+Draft ───────► Shadow ───────► Canary Rollout ───────► Active Production
+                │                                             │
+                └─────── Track Divergence ◄───────────────────┴── Rollback
 ```
 
-Analysts can create and validate drafts and set a shadow version. Administrators activate, roll back, or configure rollouts. Every mutation is tenant-locked, version-checked, and audited.
+---
 
-## Shadow evaluation
+## 🔄 The 4-Stage Rule Lifecycle
 
-A shadow version runs beside the live version but never changes a live response. Decision events record the shadow decision, score, and rule version, which makes divergence visible in analytics before promotion.
+### Stage 1: Draft (`draft`)
 
-## Canary rollouts
+Create a new rule set without affecting any traffic:
 
-An administrator may configure one rollout version with a percentage and optional `startsAt` time. Assignment is deterministic: the gateway HMACs the tenant ID, candidate rule version, and a stable subject. It chooses `accountId`, then `visitorId`; anonymous requests stay on active rules. The same subject therefore stays inside or outside the rollout.
+```bash
+POST /v1/tenants/acme/rule-versions
+{
+  "version": "v2.2.0",
+  "rules": [ ... ]
+}
+```
 
-Promoting a rollout atomically makes its version active and clears rollout state. Cancelling restores evaluation to the active version. Use a shadow version first, then start with a small percentage, inspect divergence, and keep a prior active version available for rollback.
+### Stage 2: Shadow Mode (`shadow`)
+
+Run the candidate rule version in **shadow mode** alongside active production traffic:
+
+```bash
+POST /v1/tenants/acme/rule-versions/v2.2.0/shadow
+```
+
+- During evaluation (`POST /v1/risk/evaluate`), the core engine evaluates both active rules and shadow rules in parallel.
+- The active decision is returned to the client.
+- The shadow decision is logged inside `decision.shadow` and written to ClickHouse.
+- ClickHouse records **shadow divergence** whenever `shadowDecision != activeDecision`.
+
+### Stage 3: Canary Rollout (`rollout`)
+
+Gradually shift a percentage of live traffic to the candidate rule version:
+
+```bash
+PUT /v1/tenants/acme/rule-rollout
+{
+  "version": "v2.2.0",
+  "percentage": 20,
+  "startsAt": "2026-07-26T14:00:00Z"
+}
+```
+
+- Traffic is dynamically split based on `accountId` or `visitorId`.
+- **Sticky Hashing**: Uses `isInRollout(identifier, percentage, secret)` with HMAC-SHA256 to ensure individual users consistently receive the same rule version.
+
+### Stage 4: Active Production (`active`)
+
+Promote candidate version to 100% active traffic:
+
+```bash
+POST /v1/tenants/acme/rule-versions/v2.2.0/activate
+```
+
+- Automatically deactivates previous versions and clears active rollouts.
+
+---
+
+## ⏪ Emergency Rollback
+
+If false positives spike in production, execute an instant rollback to a known stable version:
+
+```bash
+POST /v1/tenants/acme/rule-versions/v2.1.0/rollback
+```
+
+- Promotes `v2.1.0` back to active status immediately.
+- Appends a `rule_version_rolled_back` record to the tenant audit trail.
